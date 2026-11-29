@@ -15,7 +15,7 @@ import httpx
 
 
 _REASONING_MODEL_ID_RE = re.compile(
-    r"(?:^|[^a-z0-9])(?:deepseek|ds\d|r1|qwq|qwen3|glm[-_]?5|nemotron|inkling|o[134](?:[-_]|$)|thinking|reasoner)",
+    r"(?:^|[^a-z0-9])(?:deepseek|ds\d|r1|qwq|qwen3|glm[-_]?5|nemotron|inkling|o[134](?:[-_]|$)|thinking|reasoner|gemma[-_]?4|bonsai)",
     re.IGNORECASE,
 )
 
@@ -140,6 +140,10 @@ class TensorFoldClient:
         self._reasoning_token_floor: int = 0
         self._chat_template_kwargs_rejected: bool = False
         self._reasoning_effort_rejected: bool = False
+        # llama-server (`owned_by=llamacpp`) hard-caps reasoning via reasoning_budget_tokens.
+        # Older builds reject that field; once seen, fall back to soft effort + max_tokens headroom.
+        self._is_llamacpp: bool = False
+        self._reasoning_budget_tokens_rejected: bool = False
         headers = {"Content-Type": "application/json"}
         if api_key:
             headers["Authorization"] = f"Bearer {api_key}"
@@ -237,6 +241,8 @@ class TensorFoldClient:
             supported_efforts=supported_efforts,
         )
         self._is_tensorfold = is_tensorfold
+        # llama-server reports owned_by="llamacpp" and does not advertise TensorFold thinking_budget.
+        self._is_llamacpp = entry.get("owned_by") == "llamacpp"
         return self._caps
 
     @property
@@ -297,6 +303,14 @@ class TensorFoldClient:
         if spec.enable_thinking:
             if spec.thinking_budget is not None and caps.thinking_budget:
                 payload["thinking_budget"] = spec.thinking_budget
+            elif (
+                spec.thinking_budget is not None
+                and getattr(self, "_is_llamacpp", False)
+                and not getattr(self, "_reasoning_budget_tokens_rejected", False)
+            ):
+                # Hard sampler cap. llama.cpp still counts reasoning tokens inside max_tokens,
+                # so the caller's max_tokens stays the outer ceiling (no 6144 soft floor).
+                payload["reasoning_budget_tokens"] = int(spec.thinking_budget)
             if spec.reasoning_effort and spec.reasoning_effort in caps.supported_efforts:
                 payload["reasoning_effort"] = spec.reasoning_effort
             elif spec.thinking_budget is not None and caps.supported_efforts:
@@ -322,7 +336,8 @@ class TensorFoldClient:
             # Boost max_tokens when server lacks hard thinking_budget (soft-effort DeepSeek-V4.1 on TensorFold,
             # or reasoning models behind generic OpenAI-compatible servers like oMLX/vLLM/SGLang/llama.cpp/Ollama);
             # servers with thinking_budget=True (Qwen/GLM on TensorFold) already reserve reasoning separately.
-            if spec.max_tokens > 1 and self._needs_reasoning_headroom():
+            # llama.cpp reasoning_budget_tokens is a hard cap, so it suppresses this soft floor too.
+            if spec.max_tokens > 1 and "reasoning_budget_tokens" not in payload and self._needs_reasoning_headroom():
                 base_floor = max(6144, getattr(self, "_reasoning_token_floor", 0))
                 max_safe = max(int(payload["max_tokens"]), min(max(1024, caps.context_length // 2), 16384))
                 payload["max_tokens"] = max(int(payload["max_tokens"]), min(base_floor, max_safe))
@@ -377,6 +392,21 @@ class TensorFoldClient:
                     return resp2, None
                 resp = resp2
 
+            budget_stripped = False
+            if resp.status_code in (400, 422) and "reasoning_budget_tokens" in cur_payload:
+                # Older llama-server builds 400/422 on reasoning_budget_tokens. Drop only
+                # that field first so a still-accepted reasoning_effort hint can remain.
+                cur_payload.pop("reasoning_budget_tokens", None)
+                budget_stripped = True
+                try:
+                    resp_budget = await self._http.post(f"{self.base_url}/chat/completions", json=cur_payload)
+                except Exception as exc:
+                    return None, str(exc)
+                if resp_budget.status_code == 200:
+                    self._reasoning_budget_tokens_rejected = True
+                    return resp_budget, None
+                resp = resp_budget
+
             if resp.status_code in (400, 422):
                 had_ctk = "chat_template_kwargs" in cur_payload
                 had_effort = "reasoning_effort" in cur_payload
@@ -388,6 +418,8 @@ class TensorFoldClient:
                     except Exception as exc:
                         return None, str(exc)
                     if resp3.status_code == 200:
+                        if budget_stripped:
+                            self._reasoning_budget_tokens_rejected = True
                         if had_ctk:
                             self._chat_template_kwargs_rejected = True
                         if had_effort:

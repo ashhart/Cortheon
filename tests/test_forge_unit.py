@@ -620,6 +620,246 @@ def test_client_probe_non_dict_capabilities_and_generic_dicts():
     assert tf_payload["cortheon"] is False
 
 
+def test_reasoning_model_id_includes_gemma4_and_bonsai():
+    from flash_forge.client import _looks_like_reasoning_model
+
+    assert _looks_like_reasoning_model("gemma-4-12b-qat") is True
+    assert _looks_like_reasoning_model("Gemma4-E4B-it") is True
+    assert _looks_like_reasoning_model("gemma_4_12b") is True
+    assert _looks_like_reasoning_model("local/bonsai-2-27b-pq2") is True
+    assert _looks_like_reasoning_model("qwen3.5-9b") is True
+    assert _looks_like_reasoning_model("gemma-2-9b") is False
+    assert _looks_like_reasoning_model("gemma-3-12b") is False
+    assert _looks_like_reasoning_model("llama3.2:latest") is False
+
+
+def test_client_llamacpp_reasoning_budget_payload_and_fallbacks():
+    """llama.cpp gets a hard reasoning_budget_tokens cap; other backends do not.
+
+    Token-limit policy: the caller's max_tokens stays the outer completion ceiling
+    (llama.cpp counts reasoning tokens inside it) and is not raised to the 6144 soft
+    floor while the hard cap is attached. No budget is invented when thinking_budget
+    is omitted. A 400/422 from an older server drops the field, remembers the
+    rejection, and the next call uses the generic soft effort + headroom path.
+    """
+    import asyncio
+    from flash_forge.client import CallSpec, ModelCapabilities, TensorFoldClient
+
+    class _FakeResp:
+        def __init__(self, body: dict, status_code: int = 200):
+            self.status_code = status_code
+            self._body = body
+            self.text = str(body)
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return self._body
+
+    class _FakeGet:
+        def __init__(self, body: dict):
+            self._body = body
+
+        async def get(self, url):
+            return _FakeResp(self._body)
+
+    class _FakePost:
+        def __init__(self, responses):
+            self._responses = list(responses)
+
+        async def post(self, url, json=None):
+            sent_payloads.append(dict(json or {}))
+            return self._responses.pop(0)
+
+    # 1. Probe: owned_by=llamacpp, including a non-dict capabilities list (#11).
+    c_list = TensorFoldClient(base_url="http://127.0.0.1:11234/v1")
+    c_list._http = _FakeGet({
+        "data": [{
+            "id": "qwen3.5-9b-q4",
+            "owned_by": "llamacpp",
+            "capabilities": ["completion", "tools", "thinking"],
+            "meta": {"n_ctx": 32768},
+        }]
+    })  # type: ignore[assignment]
+    caps_list = asyncio.run(c_list.probe())
+    assert c_list._is_llamacpp is True
+    assert c_list._is_tensorfold is False
+    assert caps_list.model_id == "qwen3.5-9b-q4"
+    assert caps_list.context_length == 32768
+    assert caps_list.thinking_budget is False
+    assert caps_list.structures is True
+    assert caps_list.reasoning is True
+
+    c_dict = TensorFoldClient(base_url="http://127.0.0.1:11234/v1", model="bonsai-2-27b")
+    c_dict._http = _FakeGet({
+        "data": [
+            {"id": "other", "owned_by": "ollama", "capabilities": {"vision": False}},
+            {
+                "id": "bonsai-2-27b",
+                "owned_by": "llamacpp",
+                "capabilities": {"completion_chat": True},
+                "context_length": 16384,
+            },
+        ]
+    })  # type: ignore[assignment]
+    caps_dict = asyncio.run(c_dict.probe())
+    assert c_dict._is_llamacpp is True
+    assert c_dict._is_tensorfold is False
+    assert caps_dict.model_id == "bonsai-2-27b"
+    assert caps_dict.context_length == 16384
+    assert caps_dict.thinking_budget is False
+
+    # 2. Hard cap payload. max_tokens is not inflated; non-reasoner ids still get the cap.
+    c_llama = TensorFoldClient(base_url="http://127.0.0.1:11234/v1")
+    c_llama._is_llamacpp = True
+    c_llama._is_tensorfold = False
+    c_llama._caps = ModelCapabilities(model_id="qwen3.5-9b", context_length=32768, structures=True)
+    p_show = c_llama._build_payload(CallSpec(
+        messages=[{"role": "user", "content": "solve"}],
+        enable_thinking=True,
+        thinking_budget=1500,
+        max_tokens=8192,
+    ))
+    assert p_show["reasoning_budget_tokens"] == 1500
+    assert p_show["max_tokens"] == 8192
+    assert p_show["reasoning_effort"] == "medium"
+    assert "thinking_budget" not in p_show
+    assert "cortheon" not in p_show
+
+    p_small = c_llama._build_payload(CallSpec(
+        messages=[{"role": "user", "content": "solve"}],
+        enable_thinking=True,
+        thinking_budget=500,
+        max_tokens=2000,
+    ))
+    assert p_small["reasoning_budget_tokens"] == 500
+    assert p_small["max_tokens"] == 2000
+    assert p_small["reasoning_effort"] == "low"
+
+    c_plain = TensorFoldClient(base_url="http://127.0.0.1:11234/v1")
+    c_plain._is_llamacpp = True
+    c_plain._is_tensorfold = False
+    c_plain._caps = ModelCapabilities(model_id="llama3.2:latest", context_length=32768, structures=True)
+    p_plain = c_plain._build_payload(CallSpec(
+        messages=[{"role": "user", "content": "hi"}],
+        enable_thinking=True,
+        thinking_budget=128,
+        max_tokens=512,
+    ))
+    assert p_plain["reasoning_budget_tokens"] == 128
+    assert "reasoning_effort" not in p_plain
+    assert p_plain["max_tokens"] == 512
+
+    # No explicit budget: do not invent a cap. Reasoning ids keep the soft headroom path.
+    p_uncapped = c_llama._build_payload(CallSpec(
+        messages=[{"role": "user", "content": "solve"}],
+        enable_thinking=True,
+        max_tokens=2000,
+    ))
+    assert "reasoning_budget_tokens" not in p_uncapped
+    assert p_uncapped["max_tokens"] >= 6144
+
+    p_off = c_llama._build_payload(CallSpec(
+        messages=[{"role": "user", "content": "hi"}],
+        enable_thinking=False,
+        thinking_budget=500,
+        max_tokens=64,
+    ))
+    assert "reasoning_budget_tokens" not in p_off
+    assert p_off["max_tokens"] == 64
+
+    # 3. Generic OpenAI and TensorFold native payloads stay on their own fields.
+    c_generic = TensorFoldClient(base_url="http://127.0.0.1:11234/v1")
+    c_generic._is_llamacpp = False
+    c_generic._is_tensorfold = False
+    c_generic._caps = ModelCapabilities(model_id="gemma-4-12b-it", context_length=32768, structures=True)
+    p_generic = c_generic._build_payload(CallSpec(
+        messages=[{"role": "user", "content": "solve"}],
+        enable_thinking=True,
+        thinking_budget=500,
+        max_tokens=2500,
+    ))
+    assert "reasoning_budget_tokens" not in p_generic
+    assert p_generic["reasoning_effort"] == "low"
+    assert p_generic["max_tokens"] >= 6144
+
+    c_bonsai = TensorFoldClient(base_url="http://127.0.0.1:11234/v1")
+    c_bonsai._is_llamacpp = False
+    c_bonsai._is_tensorfold = False
+    c_bonsai._caps = ModelCapabilities(model_id="bonsai-2-27b", context_length=32768, structures=True)
+    p_bonsai = c_bonsai._build_payload(CallSpec(
+        messages=[{"role": "user", "content": "solve"}],
+        enable_thinking=True,
+        thinking_budget=1500,
+        max_tokens=2500,
+    ))
+    assert "reasoning_budget_tokens" not in p_bonsai
+    assert p_bonsai["reasoning_effort"] == "medium"
+    assert p_bonsai["max_tokens"] >= 6144
+
+    c_tf = TensorFoldClient(base_url="http://127.0.0.1:8080/v1")
+    c_tf._is_llamacpp = False
+    c_tf._is_tensorfold = True
+    c_tf._caps = ModelCapabilities(
+        model_id="glm-5.3-flash",
+        context_length=131072,
+        structures=True,
+        thinking_budget=True,
+        supported_efforts=["low", "medium", "high"],
+    )
+    p_tf = c_tf._build_payload(CallSpec(
+        messages=[{"role": "user", "content": "solve"}],
+        enable_thinking=True,
+        thinking_budget=450,
+        max_tokens=1500,
+    ))
+    assert p_tf["thinking_budget"] == 450
+    assert "reasoning_budget_tokens" not in p_tf
+    assert p_tf["max_tokens"] == 1500
+    assert p_tf["cortheon"] is False
+
+    # 4. Older llama-server: 400 then 422. Budget is dropped, effort is kept when it
+    # still succeeds, and later calls stop sending the rejected field (soft floor returns).
+    ok_body = {
+        "choices": [{"message": {"role": "assistant", "content": "34", "reasoning_content": "17*2"}, "finish_reason": "stop"}],
+        "usage": {"prompt_tokens": 10, "completion_tokens": 8, "completion_tokens_details": {"reasoning_tokens": 4}},
+    }
+    sent_payloads: list[dict] = []
+    for status in (400, 422):
+        sent_payloads.clear()
+        c_old = TensorFoldClient(base_url="http://127.0.0.1:11234/v1")
+        c_old._is_llamacpp = True
+        c_old._is_tensorfold = False
+        c_old._caps = ModelCapabilities(model_id="gemma-4-12b", context_length=32768, structures=True)
+        c_old._http = _FakePost([
+            _FakeResp({"error": "unknown field reasoning_budget_tokens"}, status_code=status),
+            _FakeResp(ok_body, status_code=200),
+        ])  # type: ignore[assignment]
+        res = asyncio.run(c_old.complete(CallSpec(
+            messages=[{"role": "user", "content": "17*2"}],
+            enable_thinking=True,
+            thinking_budget=32,
+            max_tokens=300,
+        )))
+        assert res.ok and res.content == "34"
+        assert sent_payloads[0]["reasoning_budget_tokens"] == 32
+        assert sent_payloads[0]["reasoning_effort"] == "low"
+        assert "reasoning_budget_tokens" not in sent_payloads[1]
+        assert sent_payloads[1]["reasoning_effort"] == "low"
+        assert c_old._reasoning_budget_tokens_rejected is True
+        assert c_old._reasoning_effort_rejected is False
+        p_next = c_old._build_payload(CallSpec(
+            messages=[{"role": "user", "content": "again"}],
+            enable_thinking=True,
+            thinking_budget=32,
+            max_tokens=300,
+        ))
+        assert "reasoning_budget_tokens" not in p_next
+        assert p_next["reasoning_effort"] == "low"
+        assert p_next["max_tokens"] >= 6144
+
+
 def test_reason_format_gate_and_trailing_prose_strip():
     from flash_forge.reason_forge import _answer_satisfies_prompt_format
 
