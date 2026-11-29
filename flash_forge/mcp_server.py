@@ -647,7 +647,9 @@ class MCPServer:
         return self._resolve_url(None)
 
     def _resolve_url(self, override: Optional[str] = None) -> str:
-        raw = override or self._explicit_url or os.environ.get("CORTHEON_URL") or DEFAULT_UPSTREAM_URL
+        # A pinned --url wins over per-call overrides: a prompt-injected tool call
+        # must not be able to redirect repo diffs/prompts to an attacker URL.
+        raw = self._explicit_url or override or os.environ.get("CORTHEON_URL") or DEFAULT_UPSTREAM_URL
         return str(raw).strip().rstrip("/")
 
     async def handle_request(
@@ -859,12 +861,18 @@ class MCPServer:
             prompt = args.get("prompt")
             if not isinstance(prompt, str) or not prompt.strip():
                 raise ValueError("cortheon_spec_verify requires a non-empty string 'prompt'")
+            # A pinned server URL wins: a prompt-injected call must not be able to
+            # point the drafter/verifier at an attacker endpoint. The arguments stay
+            # required (schema contract) but their values are replaced when pinned.
             drafter_url = args.get("drafter_url")
             if not isinstance(drafter_url, str) or not drafter_url.strip():
                 raise ValueError("cortheon_spec_verify requires a non-empty string 'drafter_url'")
             verifier_url = args.get("verifier_url")
             if not isinstance(verifier_url, str) or not verifier_url.strip():
                 raise ValueError("cortheon_spec_verify requires a non-empty string 'verifier_url'")
+            pinned = self._explicit_url
+            if pinned:
+                drafter_url = verifier_url = pinned
             drafter_streams = args.get("drafter_streams", 3)
             if not _is_strict_int(drafter_streams) or not (1 <= drafter_streams <= 16):
                 raise ValueError("cortheon_spec_verify 'drafter_streams' must be an integer between 1 and 16")
