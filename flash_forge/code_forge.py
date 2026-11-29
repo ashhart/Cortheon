@@ -145,7 +145,13 @@ def _strip_future_imports(code: str) -> str:
 
 
 _MODULAR_RUNNER_TEMPLATE = r'''from __future__ import annotations
-import inspect, json, time, traceback
+import inspect, json, os as _os_dp, time, traceback
+
+# Pinned before the test suite runs: a test may chdir (and not restore), so the
+# probe directory must be derived from the sandbox root, not from the cwd at
+# probe time.
+_SB_ROOT = _os_dp.getcwd()
+
 import solution
 from solution import *
 
@@ -238,30 +244,42 @@ def _rich_fingerprint(_v, _depth=0):
 
 _diff_out = {}
 if "diff_probe" in globals() and callable(globals()["diff_probe"]):
-    import os as _os_dp
-    def _fs_snap():
+    def _fs_snap(_dir):
         _s = {}
-        for _fn in _os_dp.listdir("."):
-            if _fn in ("solution.py", "_run.py", "__pycache__") or _fn.startswith(".sb"):
+        for _fn in _os_dp.listdir(_dir):
+            if _fn.startswith(".sb"):
                 continue
             try:
-                _st = _os_dp.stat(_fn)
+                _st = _os_dp.stat(_os_dp.path.join(_dir, _fn))
                 _s[_fn] = (_st.st_size, _st.st_mtime_ns)
             except OSError:
                 pass
         return _s
-    _before_files = _fs_snap()
+
+    # Run the probe in a fresh empty directory pinned under the sandbox root: its
+    # artifacts are always "created" (no coarse-mtime race), and neither test-suite
+    # artifacts nor random tempfile names leak into __created_files__. TMPDIR stays
+    # on the parent sandbox dir, so TemporaryDirectory() paths normalize to <TMPDIR>.
+    _dp_dir = _os_dp.path.join(_SB_ROOT, ".sb_dp")
     try:
+        _os_dp.makedirs(_dp_dir, exist_ok=True)
+        _os_dp.chdir(_dp_dir)
+        _before_files = _fs_snap(_dp_dir)
         _raw_dp = globals()["diff_probe"]()
         if isinstance(_raw_dp, dict):
             for _dk, _dv in list(_raw_dp.items())[:24]:
                 _diff_out[str(_dk)] = _rich_fingerprint(_dv)[:300]
-        _after_files = _fs_snap()
+        _after_files = _fs_snap(_dp_dir)
         _changed = sorted(_fn for _fn, _meta in _after_files.items() if _before_files.get(_fn) != _meta)
         if _changed:
             _diff_out["__created_files__"] = repr([f"{_fn}:{_after_files[_fn][0] > 0}" for _fn in _changed[:8]])
     except BaseException as _de:
         _diff_out["__probe_exc__"] = f"{type(_de).__name__}: {str(_de)[:150]}"
+    finally:
+        try:
+            _os_dp.chdir(_SB_ROOT)
+        except OSError:
+            pass
 
 print("__FF_TEST_JSON__:" + json.dumps({
     "results": _results,
@@ -272,11 +290,18 @@ print("__FF_TEST_JSON__:" + json.dumps({
 
 
 _STDIN_RUNNER_TEMPLATE = r'''from __future__ import annotations
-import inspect, json, subprocess, sys, time, traceback
+import inspect, json, os, subprocess, sys, time, traceback
+_os_dp = os  # alias used by the shared diff-probe block
+
+# Absolute path: diff_probe() runs from a fresh subdirectory, so a relative
+# "solution.py" would no longer resolve for stdin-mode runs.
+_SOL_PATH = os.path.abspath("solution.py")
+# Pinned before the test suite runs: a test may chdir and not restore.
+_SB_ROOT = os.getcwd()
 
 def run_solution(inp: str, timeout: float = 3.0) -> str:
     p = subprocess.run(
-        [sys.executable, "solution.py"],
+        [sys.executable, _SOL_PATH],
         input=inp,
         text=True,
         capture_output=True,
@@ -367,30 +392,42 @@ def _rich_fingerprint(_v, _depth=0):
 
 _diff_out = {}
 if "diff_probe" in globals() and callable(globals()["diff_probe"]):
-    import os as _os_dp
-    def _fs_snap():
+    def _fs_snap(_dir):
         _s = {}
-        for _fn in _os_dp.listdir("."):
-            if _fn in ("solution.py", "_run.py", "__pycache__") or _fn.startswith(".sb"):
+        for _fn in _os_dp.listdir(_dir):
+            if _fn.startswith(".sb"):
                 continue
             try:
-                _st = _os_dp.stat(_fn)
+                _st = _os_dp.stat(_os_dp.path.join(_dir, _fn))
                 _s[_fn] = (_st.st_size, _st.st_mtime_ns)
             except OSError:
                 pass
         return _s
-    _before_files = _fs_snap()
+
+    # Run the probe in a fresh empty directory pinned under the sandbox root: its
+    # artifacts are always "created" (no coarse-mtime race), and neither test-suite
+    # artifacts nor random tempfile names leak into __created_files__. TMPDIR stays
+    # on the parent sandbox dir, so TemporaryDirectory() paths normalize to <TMPDIR>.
+    _dp_dir = _os_dp.path.join(_SB_ROOT, ".sb_dp")
     try:
+        _os_dp.makedirs(_dp_dir, exist_ok=True)
+        _os_dp.chdir(_dp_dir)
+        _before_files = _fs_snap(_dp_dir)
         _raw_dp = globals()["diff_probe"]()
         if isinstance(_raw_dp, dict):
             for _dk, _dv in list(_raw_dp.items())[:24]:
                 _diff_out[str(_dk)] = _rich_fingerprint(_dv)[:300]
-        _after_files = _fs_snap()
+        _after_files = _fs_snap(_dp_dir)
         _changed = sorted(_fn for _fn, _meta in _after_files.items() if _before_files.get(_fn) != _meta)
         if _changed:
             _diff_out["__created_files__"] = repr([f"{_fn}:{_after_files[_fn][0] > 0}" for _fn in _changed[:8]])
     except BaseException as _de:
         _diff_out["__probe_exc__"] = f"{type(_de).__name__}: {str(_de)[:150]}"
+    finally:
+        try:
+            _os_dp.chdir(_SB_ROOT)
+        except OSError:
+            pass
 
 print("__FF_TEST_JSON__:" + json.dumps({
     "results": _results,
@@ -615,8 +652,12 @@ def _run_modular_suite(
 
 
 _TMPDIR_NORM_RE = re.compile(
-    r"(?:/private)?/var/folders/[^'\",\s/]+/[^'\",\s/]+/T/(?:tmp[A-Za-z0-9_]+|ff_exec_[A-Za-z0-9_]+)(?:/tmp[A-Za-z0-9_]+)*|"
-    r"(?:/private)?/tmp/(?:tmp[A-Za-z0-9_]+|ff_exec_[A-Za-z0-9_]+)(?:/tmp[A-Za-z0-9_]+)*"
+    r"(?:/private)?/var/folders/[^'\",\s/]+/[^'\",\s/]+/T/(?:tmp[A-Za-z0-9_]+|ff_exec_[A-Za-z0-9_]+)(?:/\.sb_dp)?(?:/tmp[A-Za-z0-9_]+)*|"
+    r"(?:/private)?/tmp/(?:tmp[A-Za-z0-9_]+|ff_exec_[A-Za-z0-9_]+)(?:/\.sb_dp)?(?:/tmp[A-Za-z0-9_]+)*|"
+    # Cortheon's own sandbox temp dir under any TMPDIR (e.g. Hermes's
+    # ~/.hermes/cache/scratch), plus the probe dir and nested TemporaryDirectory
+    # names inside it.
+    r"/[^'\"\s,:=;()\[\]{}]*/ff_exec_[A-Za-z0-9_]+(?:/\.sb_dp)?(?:/tmp[A-Za-z0-9_]+)*"
 )
 
 
