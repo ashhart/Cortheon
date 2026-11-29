@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Independent 30/30 `ReasonForge v5` AIME 2025 Replication:** Re-running full 30/30 `MathArena/aime_2025` on `GLM-5.3-Flash-TFQ3` with the empty-zero fast-exit sentinel guard replicated `25/30 (83.3%)` on the exact same 25/30 problems (`0` flips, `115.9s` avg, `8.13` calls).
 
 ### Fixed
+- **Loopback proxy bypass (`flash_forge/client.py`, `flash_forge/proxy.py`):** `localhost`, IPv4 loopback, and IPv6 loopback (including `[::1]`) no longer inherit `HTTP_PROXY` / `HTTPS_PROXY` on the regular client or on streaming and non-streaming upstream passthrough. Remote upstreams still trust the environment proxy. (Issue `#9`.)
 - **Pi Print-Mode `/cortheon` Extension Guard (PR `#8` by `@frankekn`):** Added `ctx.hasUI` guards around `ctx.ui.*` calls in the generated Pi `/cortheon` extension (`flash_forge/install_commands.py`) so invoking `/cortheon` in non-interactive Pi print mode (`pi -p`) no longer crashes.
 
 ## [2.4.0] - 2026-11-28

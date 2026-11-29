@@ -5,11 +5,13 @@ prompt caching, libtfgrammar structured outputs, thinking budgets, and loop_guar
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import json
 import re
 import time
 from dataclasses import dataclass, field
 from typing import Any, Optional
+from urllib.parse import urlparse
 
 import httpx
 
@@ -39,6 +41,32 @@ def _looks_like_reasoning_model(model_id: str) -> bool:
     that omit TensorFold's `/v1/models` capability metadata.
     """
     return bool(model_id and _REASONING_MODEL_ID_RE.search(model_id))
+
+
+def _is_loopback_url(url: str) -> bool:
+    """Return True when *url* targets localhost or an IPv4/IPv6 loopback address.
+
+    ``httpx`` trusts ``HTTP_PROXY`` / ``HTTPS_PROXY`` by default. Local inference
+    servers should skip that proxy; remote endpoints should keep it. ``urlparse``
+    already removes IPv6 brackets (``[::1]`` -> ``::1``); brackets are stripped
+    again so a raw host in that form still works.
+    """
+    if not url:
+        return False
+    try:
+        host = urlparse(url).hostname
+    except ValueError:
+        return False
+    if not host:
+        return False
+    if host.startswith("[") and host.endswith("]"):
+        host = host[1:-1]
+    if host.lower() == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
 
 
 @dataclass
@@ -147,6 +175,7 @@ class TensorFoldClient:
             headers=headers,
             limits=httpx.Limits(max_connections=32, max_keepalive_connections=16),
             timeout=httpx.Timeout(timeout_s, connect=10.0),
+            trust_env=not _is_loopback_url(self.base_url),
         )
         # Running telemetry
         self.total_calls = 0
