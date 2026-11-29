@@ -47,9 +47,7 @@ def _is_loopback_url(url: str) -> bool:
     """Return True when *url* targets localhost or an IPv4/IPv6 loopback address.
 
     ``httpx`` trusts ``HTTP_PROXY`` / ``HTTPS_PROXY`` by default. Local inference
-    servers should skip that proxy; remote endpoints should keep it. ``urlparse``
-    already removes IPv6 brackets (``[::1]`` -> ``::1``); brackets are stripped
-    again so a raw host in that form still works.
+    servers should skip that proxy; remote endpoints should keep it.
     """
     if not url:
         return False
@@ -59,14 +57,16 @@ def _is_loopback_url(url: str) -> bool:
         return False
     if not host:
         return False
-    if host.startswith("[") and host.endswith("]"):
-        host = host[1:-1]
-    if host.lower() == "localhost":
+    if host == "localhost":
         return True
     try:
-        return ipaddress.ip_address(host).is_loopback
+        address = ipaddress.ip_address(host)
     except ValueError:
         return False
+    # Older supported Python releases don't delegate mapped IPv6 addresses here.
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+        return address.ipv4_mapped.is_loopback
+    return address.is_loopback
 
 
 @dataclass
