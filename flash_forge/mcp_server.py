@@ -58,15 +58,25 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
     {
         "name": "cortheon_verify",
         "description": (
-            "Solve and mechanically verify a hard coding, math, logic, debugging, or architecture "
-            "prompt using Cortheon's parallel multi-stream consensus and OS-sandboxed verification."
+            "Answer one hard, checkable question using parallel multi-stream consensus and "
+            "OS-sandboxed execution. Most effective as a falsifier: ask for the exact value, or for "
+            "the smallest counterexample to a claim, rather than asking whether the claim is true. "
+            "State the problem verbatim - the streams verify the wording they are given, so a "
+            "paraphrase is what gets verified. Ask one adjudicable question per call: a compound "
+            "prompt yields a single blended answer with no per-part attribution. The result is a "
+            "consensus answer plus the output of the branch that produced it, not a formal proof; "
+            "`verified` means an agreeing branch executed cleanly. mode=fast with streams=2 is "
+            "enough for a fast sanity check."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "prompt": {
                     "type": "string",
-                    "description": "The problem statement, code task, or question to verify.",
+                    "description": (
+                        "The complete question or problem statement, stated verbatim, including "
+                        "all data, constraints, and the exact quantity to return."
+                    ),
                 },
                 "mode": {
                     "type": "string",
