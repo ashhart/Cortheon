@@ -5,6 +5,29 @@ All notable changes to Cortheon are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.6.0] - 2026-12-01
+
+### Added
+- **CodeForge v9 — Polyglot Compiler-Feedback + Warning-Clean ("Tests + Clean") TIR Gate & Smart Brute-Fuzz (`flash_forge/code_forge.py`, `tests/test_code_forge_v9.py`):**
+  - Adds first-class OS-sandboxed compiled-language support for **C, C++20, Fortran (including OpenMP), Rust, and Go** (`detect_target_language`, `_solve_compiled_code`) compiling with strict warning/sanitizer flags (`-Wall -Wextra -Wpedantic`, `-fsanitize=address,undefined` with graceful fallback, `gfortran`/`ifx`, `rustc -O`, `go build` + `go vet`), feeding exact compiler errors, warning lines, sanitizer traps, and sample diffs back into inline TIR self-repair.
+  - Adds a zero-dependency **Python Static Hygiene Gate** (`check_python_hygiene`) catching `SyntaxWarning`, bare `except:`, mutable default args, wildcard imports, duplicate dict keys, and tuple assertions with strictly non-regressive clean-code tiebreaking and optional surgical clean-up (`max_clean_repairs=1`, 0% pass-rate regression guarantee).
+  - Adds **Smart-Triggered Sound Brute-Fuzzing** (`brute_fuzz_mode="smart"`) and **Budgeted Wave-1 Inline TIR Repair** (`max_wave1_repairs_total=2`) to cut redundant calls on easy unanimous multi-sample problems while keeping zero-regression counterexample protection on fragile/thin-sample/Wave-2 tasks.
+  - Emits structured multi-turn `repair_trajectories` across both `CodeForge v9` and `ReasonForge v5` (`flash_forge/reason_forge.py`).
+  - **Live Polyglot C++20 `"Tests + Clean"` & Evolve v2 Receipt (`results/official_cpp20_codeforge_v9_evolve2_qwen25_7b.json`):** Across 20 held-out C++20 tasks on `Qwen2.5-7B-Instruct-4bit` (`clang++ -std=c++20 -O2 -Wall -Wextra -Wpedantic -fsanitize=address,undefined`, hidden judge tests), `CodeForge v9` lifted `vanilla_b1` from `7/20 → 10/20` (`35% → 50%`, `+15.0 pts` Tests + Clean, `9/20 → 12/20` Passes Tests), beating compute-matched `blind_retry_b2` (`8/20 = 40%` Clean / `10/20` Tests) by `+10.0 pts`; pooled across Base + Gen-1 (`n=40`), `CodeForge v9` achieved `17/40 → 24/40` Passes Tests (`+8/−1`, exact McNemar `p = 0.039*`) and `13/40 → 19/40` Tests + Clean (`+7/−1`).
+- **Cortheon Evolve v2 — Multi-Turn Repair-Trajectory Curriculum, Verified `mlx_lm.fuse` & Dual-Regime CLI Gate (`flash_forge/evolve.py`, `flash_forge/cli.py`, `tests/test_evolve.py`):**
+  - Adds `RepairTrajectory`, `export_repair_trajectories_jsonl`, and `cortheon evolve --repair-trajectories --exclude-ids-from <eval.json> --clean-only` exporting 4-tier weighted (`3.5×` counterexample repair, `3.0×` disagreement rescue, `2.5×` compiler/clean TIR repair, `1.0×` fast distill), PII-scrubbed, zero-leakage multi-turn chat JSONL for `mlx-lm --mask-prompt` / TRL.
+  - Adds `fuse_mlx_adapter()` (`cortheon evolve --fuse-base-model --fuse-adapter --fuse-out`) mechanically asserting `changed_tensors > 0` post-fuse so inference servers can never silently bypass LoRA adapters.
+  - Adds `--gate-verified-arm` to `cortheon evolve` for distinct single-shot + runtime-verified dual-regime McNemar gating (verified live: caught a silent overfit on 16-task C++20 training despite a `63%` val-loss drop `0.317 → 0.116`, rolling back automatically with `composite=-41.25`).
+- **First-Class C, C++, Fortran, OpenMP, and MPI Support in `cortheon guard` & `tools` (PR `#18` by `@BonkusCheemus`):** Adds native OS-sandboxed compiled reproducers and syntax checks (`gcc`/`clang`/`g++`/`clang++`/`gfortran`/`ifx`/`mpicc`/`mpicxx`/`mpif90`/`mpirun`, OpenMP & MPI flags) in `flash_forge/guard.py` and `flash_forge/tools.py`.
+- **`llama.cpp` Native Per-Request `reasoning_budget_tokens` (PR `#13` by `@DonnieFi`, closes `#10`):** Sends `reasoning_budget_tokens` to `llama-server` (`owned_by == "llamacpp"`) with graceful 400/422 fallback and adds `gemma-4` / `bonsai` to `_REASONING_MODEL_ID_RE`.
+- **Optional Rust ReasonForge CLI (PR `#7` by `@Droptops`):** Adds an optional Rust orchestrator (`rust/`) with early-stop AIME voting, per-slot progress streaming, and CI parity + bubblewrap isolation checks.
+
+### Fixed
+- **Loopback Proxy Bypass (PR `#12` by `@DonnieFi`, closes `#9`):** `localhost`, IPv4 loopback, and IPv6 loopback (`[::1]`) bypass `HTTP_PROXY` / `HTTPS_PROXY` in `flash_forge/client.py` and `flash_forge/proxy.py`, while remote upstreams still trust environment proxies.
+- **Non-Dict `/v1/models` `capabilities` Probe Crash (PR `#11` by `@ivanfioravanti`):** Guards list/non-dict `capabilities`, `reasoning`, `supported_efforts`, and `meta` in `TensorFoldClient.probe()` and tightens TensorFold native detection to TensorFold-specific keys.
+- **Unverified `mode="fast"` Reporting & MCP Contract (PRs `#14` & `#15` by `@JordiPosthumus`):** Sets `verified=False` for single-pass `mode="fast"` results in `flash_forge/engine.py` and clarifies `cortheon_verify`'s single-question verbatim falsifier contract in `flash_forge/mcp_server.py`.
+- **`diff_probe` Isolation & Tempdir Normalization (PR `#16` by `@Mikehutu`):** Runs `diff_probe()` inside a fresh `.sb_dp` subdirectory pinned under the sandbox root so coarse filesystem timestamps and test artifacts never mask `__created_files__`.
+
 ## [2.5.0] - 2026-11-28
 
 ### Added
@@ -18,7 +41,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Independent 30/30 `ReasonForge v5` AIME 2025 Replication:** Re-running full 30/30 `MathArena/aime_2025` on `GLM-5.3-Flash-TFQ3` with the empty-zero fast-exit sentinel guard replicated `25/30 (83.3%)` on the exact same 25/30 problems (`0` flips, `115.9s` avg, `8.13` calls).
 
 ### Fixed
-- **Loopback proxy bypass (`flash_forge/client.py`, `flash_forge/proxy.py`):** `localhost`, IPv4 loopback, and IPv6 loopback (including `[::1]`) no longer inherit `HTTP_PROXY` / `HTTPS_PROXY` on the regular client or on streaming and non-streaming upstream passthrough. Remote upstreams still trust the environment proxy. (Issue `#9`.)
 - **Pi Print-Mode `/cortheon` Extension Guard (PR `#8` by `@frankekn`):** Added `ctx.hasUI` guards around `ctx.ui.*` calls in the generated Pi `/cortheon` extension (`flash_forge/install_commands.py`) so invoking `/cortheon` in non-interactive Pi print mode (`pi -p`) no longer crashes.
 
 ## [2.4.0] - 2026-11-28
@@ -92,6 +114,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Universal Drop-In Proxy (`cortheon proxy`) & Automatic Death-Spiral Rescue:** OpenAI (`/v1/chat/completions`) and Anthropic (`/v1/messages`) proxy with transparent tool-turn passthrough and automatic `B=3` graveyard backtracking when agentic tool loops stall.
 - **Fresh-Clone Reproducibility & Statistics (`bench/fetch_datasets.py`, `bench/stats.py`):** Official dataset fetcher, exact McNemar p-values, Wilson confidence intervals, and full benchmark ledger (`BENCHMARKS.md`, `GETTING_STARTED.md`).
 
+[2.6.0]: https://github.com/ashhart/Cortheon/compare/v2.5.0...v2.6.0
 [2.5.0]: https://github.com/ashhart/Cortheon/compare/v2.4.0...v2.5.0
 [2.4.0]: https://github.com/ashhart/Cortheon/compare/v2.3.1...v2.4.0
 [2.3.1]: https://github.com/ashhart/Cortheon/compare/v2.3.0...v2.3.1

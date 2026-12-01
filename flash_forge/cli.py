@@ -19,10 +19,15 @@ from .engine import FlashForge, ForgeConfig
 from .evolve import (
     GateConfig,
     evaluate_generation_gate,
+    export_repair_trajectories_jsonl,
     export_weighted_curriculum,
     format_curriculum_plan,
     format_gate_decision,
+    format_repair_curriculum_plan,
+    fuse_mlx_adapter,
     load_outcomes_from_eval_json,
+    load_repair_trajectories,
+    load_task_ids_from_eval_json,
     merge_npz_adapters,
 )
 from .flywheel import export_dpo_jsonl, export_sft_jsonl, format_export_summary, harvest_from_results_dir
@@ -45,7 +50,7 @@ from .skill_loader import SkillPack
 from .spec_verify import solve_spec_verify
 from .think_forge import ThinkForgeTrace
 
-_VERSION = "2.5.0"
+_VERSION = "2.6.0"
 
 _STREAMS_HELP = (
     "Parallel verification streams (2, 4, or 8): "
@@ -239,16 +244,24 @@ def main(argv: Optional[list[str]] = None) -> None:
     p_evo.add_argument("--out-dir", default="evolve_out", help="Output directory for weighted DPO/SFT curriculum")
     p_evo.add_argument("--gate-base", default=None, help="Baseline eval JSON for dual-regime statistical gating")
     p_evo.add_argument("--gate-cand", default=None, help="Candidate eval JSON for dual-regime statistical gating")
-    p_evo.add_argument("--gate-arm", default=None, help="Optional arm name if eval JSON is multi-arm")
+    p_evo.add_argument("--gate-arm", default=None, help="Optional single-shot arm name if eval JSON is multi-arm")
     p_evo.add_argument("--gate-verified-base", default=None, help="Optional verified-consensus baseline JSON")
     p_evo.add_argument("--gate-verified-cand", default=None, help="Optional verified-consensus candidate JSON")
+    p_evo.add_argument("--gate-verified-arm", default=None, help="Optional verified-regime arm name (defaults to --gate-arm)")
     p_evo.add_argument("--min-gain", type=int, default=1, help="Minimum net single-shot problems fixed (default: 1)")
     p_evo.add_argument("--max-regressions", type=int, default=2, help="Maximum allowed single-shot regressions (default: 2)")
+    p_evo.add_argument("--repair-trajectories", default=None, help="JSON/JSONL of multi-turn repair trajectories to export for mlx-lm/TRL")
+    p_evo.add_argument("--exclude-ids-from", nargs="+", default=None, help="Held-out eval JSON(s) whose task IDs are strictly excluded from training")
+    p_evo.add_argument("--clean-only", action="store_true", help="Only keep warning-clean (Tests+Clean) repair trajectories")
     p_evo.add_argument("--merge-adapters", nargs="+", default=None, help="Two or more .npz adapter files to merge")
     p_evo.add_argument("--weights", nargs="+", type=float, default=None, help="Optional weights matching --merge-adapters")
     p_evo.add_argument("--no-sign-consensus", action="store_true", help="Use plain weighted average instead of sign-consensus")
     p_evo.add_argument("--trim-density", type=float, default=1.0, help="Fraction of top-magnitude weights kept per tensor (0, 1]")
     p_evo.add_argument("--out", default=None, help="Output .npz path when using --merge-adapters")
+    p_evo.add_argument("--fuse-base-model", default=None, help="Base MLX model directory for verified mlx_lm.fuse")
+    p_evo.add_argument("--fuse-adapter", default=None, help="LoRA adapter dir or TIES .npz soup to fuse into base model")
+    p_evo.add_argument("--fuse-adapter-config", default=None, help="Optional adapter_config.json path when fusing a .npz soup")
+    p_evo.add_argument("--fuse-out", default=None, help="Output fused MLX model directory")
     p_evo.add_argument("--json", dest="as_json", action="store_true")
 
     args = parser.parse_args(argv)
@@ -258,6 +271,41 @@ def main(argv: Optional[list[str]] = None) -> None:
         return
 
     if args.cmd == "evolve":
+        if args.fuse_base_model or args.fuse_adapter or args.fuse_out:
+            if not (args.fuse_base_model and args.fuse_adapter and args.fuse_out):
+                raise SystemExit("`cortheon evolve --fuse-*` requires --fuse-base-model, --fuse-adapter, and --fuse-out")
+            audit = fuse_mlx_adapter(
+                Path(args.fuse_base_model),
+                Path(args.fuse_adapter),
+                Path(args.fuse_out),
+                adapter_config_path=Path(args.fuse_adapter_config) if args.fuse_adapter_config else None,
+            )
+            if args.as_json:
+                print(json.dumps(audit.to_dict(), indent=2))
+            else:
+                print(
+                    f"[Cortheon Evolve] Verified MLX fuse: {audit.changed_tensors}/{audit.total_tensors} tensors modified "
+                    f"-> {audit.save_path}\n  sha256: {audit.sha256}"
+                )
+            return
+
+        if args.repair_trajectories:
+            excl_ids: set[str] = set()
+            for ep in (args.exclude_ids_from or []):
+                excl_ids.update(load_task_ids_from_eval_json(Path(ep)))
+            trajs = load_repair_trajectories(Path(args.repair_trajectories))
+            _, r_summary = export_repair_trajectories_jsonl(
+                trajs,
+                Path(args.out_dir),
+                exclude_ids=excl_ids,
+                clean_only=bool(args.clean_only),
+            )
+            if args.as_json:
+                print(json.dumps(r_summary.to_dict(), indent=2))
+            else:
+                print(format_repair_curriculum_plan(r_summary))
+            return
+
         if args.merge_adapters:
             if not args.out:
                 raise SystemExit("`cortheon evolve --merge-adapters` requires `--out merged.npz`")
@@ -279,15 +327,16 @@ def main(argv: Optional[list[str]] = None) -> None:
             return
 
         if args.gate_base and args.gate_cand:
+            ver_arm = args.gate_verified_arm or args.gate_arm
             base_s = load_outcomes_from_eval_json(Path(args.gate_base), arm=args.gate_arm)
             cand_s = load_outcomes_from_eval_json(Path(args.gate_cand), arm=args.gate_arm)
             base_v = (
-                load_outcomes_from_eval_json(Path(args.gate_verified_base), arm=args.gate_arm)
+                load_outcomes_from_eval_json(Path(args.gate_verified_base), arm=ver_arm)
                 if args.gate_verified_base
                 else None
             )
             cand_v = (
-                load_outcomes_from_eval_json(Path(args.gate_verified_cand), arm=args.gate_arm)
+                load_outcomes_from_eval_json(Path(args.gate_verified_cand), arm=ver_arm)
                 if args.gate_verified_cand
                 else None
             )

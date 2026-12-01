@@ -76,6 +76,7 @@ class ReasonForgeTrace:
     lessons_used: int = 0
     recovered_from_disagreement: bool = False
     verified: bool = False
+    repair_trajectories: list[dict[str, Any]] = field(default_factory=list)
 
 
 _ANSWER_LINE_RE = re.compile(r"^\s*(?:FINAL[_\s]*)?ANSWER\s*[:=]\s*(.+?)\s*$", re.IGNORECASE)
@@ -861,6 +862,20 @@ async def solve_reasoning(
             await asyncio.to_thread(_execute_pal_outcome, repaired, exec_timeout_s)
             # Adopt repaired attempt if it became valid OR produced fresher code/diagnostics for a 2nd turn
             if _is_valid_pal(repaired) or repaired.code:
+                prev_code = out.code
+                if _is_valid_pal(repaired) and prev_code and prev_code.strip() != repaired.code.strip():
+                    trace.repair_trajectories.append({
+                        "stage": "w1_tir_repair" if out.wave == 1 else "disagreement_rescue",
+                        "language": "python",
+                        "problem": problem.strip()[:4000],
+                        "initial_code": prev_code,
+                        "feedback": (diag_block if prev_code else "Missing fenced python code block")[:1800],
+                        "repaired_code": repaired.code,
+                        "initial_passed": False,
+                        "repaired_passed": True,
+                        "initial_clean": False,
+                        "repaired_clean": True,
+                    })
                 out.raw_content = repaired.raw_content
                 out.reasoning = repaired.reasoning
                 out.code = repaired.code

@@ -258,3 +258,177 @@ def test_cli_evolve_gate_and_merge_subcommands(tmp_path: Path, capsys):
     cli_main(["evolve", "--merge-adapters", str(p1), str(p2), "--out", str(out_npz), "--json"])
     audit = json.loads(capsys.readouterr().out)
     assert audit["num_adapters"] == 2 and Path(audit["out_path"]).is_file()
+
+
+def test_evolve_v2_multiturn_repair_curriculum_zero_leakage_and_clean_only(tmp_path: Path, capsys):
+    """Verify multi-turn repair trajectory harvesting, 4-tier weighting, zero-leakage exclusion,
+    PII scrubbing, clean-only filter, and CLI --repair-trajectories + --gate-verified-arm."""
+    traj_jsonl = tmp_path / "trajs.jsonl"
+    eval_holdout = tmp_path / "heldout.json"
+    eval_holdout.write_text(
+        json.dumps({"results": {"vanilla": [{"id": "HELD_OUT_1", "passed": False}]}}),
+        encoding="utf-8",
+    )
+    rows = [
+        # 1. Held-out leakage -> MUST be dropped!
+        {
+            "task_id": "HELD_OUT_1",
+            "stage": "counterexample_repair",
+            "language": "python",
+            "problem": "Leak problem",
+            "initial_code": "print(0)",
+            "feedback": "got 0 exp 1",
+            "repaired_code": "print(1)",
+            "repaired_passed": True,
+            "repaired_clean": True,
+        },
+        # 2. Unverified repair -> MUST be dropped!
+        {
+            "task_id": "T_UNVER",
+            "stage": "compiler_tir_repair",
+            "language": "cpp",
+            "problem": "Broken C++",
+            "initial_code": "int main() { return 0 }",
+            "feedback": "expected ';'",
+            "repaired_code": "int main() { return 1; }",
+            "repaired_passed": False,
+            "repaired_clean": False,
+        },
+        # 3. Valid C++ compiler-clean repair with PII in stderr -> KEPT, scrubbed, 5-message multi-turn!
+        {
+            "task_id": "T_CPP_1",
+            "stage": "compiler_clean_repair",
+            "language": "cpp",
+            "problem": "Print 2*N in C++20.",
+            "initial_code": "#include <iostream>\nint main(){ int unused=1; std::cout << 2 << '\\n'; }",
+            "feedback": "/Users/alice/tmp/sol.cpp: warning: unused variable 'unused' at 192.168.1.99",
+            "repaired_code": "#include <iostream>\nint main(){ std::cout << 2 << '\\n'; return 0; }",
+            "initial_passed": True,
+            "repaired_passed": True,
+            "initial_clean": False,
+            "repaired_clean": True,
+        },
+        # 4. Valid counterexample repair (3.5x -> rounds to 4 reps) -> KEPT!
+        {
+            "task_id": "T_PY_CE",
+            "stage": "counterexample_repair",
+            "language": "python",
+            "problem": "Print max(1, 2*N).",
+            "initial_code": "print(int(input())*2)",
+            "feedback": "MINIMAL COUNTEREXAMPLE: inp=0 exp=1 got=0",
+            "repaired_code": "print(max(1, int(input())*2))",
+            "initial_passed": False,
+            "repaired_passed": True,
+            "initial_clean": True,
+            "repaired_clean": True,
+        },
+        # 5. Dirty passing repair -> dropped when --clean-only!
+        {
+            "task_id": "T_DIRTY",
+            "stage": "w1_tir_repair",
+            "language": "python",
+            "problem": "Add 1",
+            "initial_code": "print(0)",
+            "feedback": "wrong",
+            "repaired_code": "try:\n print(1)\nexcept:\n pass",
+            "repaired_passed": True,
+            "repaired_clean": False,
+        },
+    ]
+    traj_jsonl.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+
+    out_dir = tmp_path / "mt_out"
+    cli_main([
+        "evolve",
+        "--repair-trajectories", str(traj_jsonl),
+        "--exclude-ids-from", str(eval_holdout),
+        "--clean-only",
+        "--out-dir", str(out_dir),
+        "--json",
+    ])
+    summary = json.loads(capsys.readouterr().out)
+    assert summary["dropped_leakage"] == 1
+    assert summary["dropped_unverified"] == 1
+    assert summary["dropped_dirty"] == 1
+    assert summary["kept_unique"] == 2
+    assert summary["multiturn_count"] == 2
+    assert summary["by_language"] == {"cpp": 1, "python": 1}
+
+    train_lines = [json.loads(ln) for ln in (out_dir / "train.jsonl").read_text(encoding="utf-8").splitlines() if ln.strip()]
+    valid_lines = [json.loads(ln) for ln in (out_dir / "valid.jsonl").read_text(encoding="utf-8").splitlines() if ln.strip()]
+    all_text = (out_dir / "train.jsonl").read_text(encoding="utf-8") + (out_dir / "valid.jsonl").read_text(encoding="utf-8")
+    assert "HELD_OUT_1" not in all_text
+    assert "/Users/alice" not in all_text
+    assert "192.168.1.99" not in all_text
+    assert all(len(rec["messages"]) == 5 for rec in train_lines + valid_lines)
+    assert all(rec["metadata"]["multiturn"] is True for rec in train_lines + valid_lines)
+
+    # Dual-regime CLI gating with DISTINCT --gate-arm and --gate-verified-arm!
+    b_multi = tmp_path / "b_multi.json"
+    c_multi = tmp_path / "c_multi.json"
+    b_multi.write_text(json.dumps({
+        "results": {
+            "vanilla_b1": [{"id": f"P{i}", "passed": i < 2} for i in range(10)],
+            "codeforge_v9": [{"id": f"P{i}", "passed": i < 7} for i in range(10)],
+        }
+    }), encoding="utf-8")
+    c_multi.write_text(json.dumps({
+        "results": {
+            "vanilla_b1": [{"id": f"P{i}", "passed": i < 5} for i in range(10)],
+            "codeforge_v9": [{"id": f"P{i}", "passed": i < 9} for i in range(10)],
+        }
+    }), encoding="utf-8")
+    cli_main([
+        "evolve",
+        "--gate-base", str(b_multi),
+        "--gate-cand", str(c_multi),
+        "--gate-arm", "vanilla_b1",
+        "--gate-verified-base", str(b_multi),
+        "--gate-verified-cand", str(c_multi),
+        "--gate-verified-arm", "codeforge_v9",
+        "--json",
+    ])
+    gate_out = json.loads(capsys.readouterr().out)
+    assert gate_out["accepted"] is True
+    assert gate_out["single_shot"]["n01_fixed"] == 3
+    assert gate_out["verified"]["n01_fixed"] == 2
+    assert gate_out["verified"]["n10_broken"] == 0
+
+
+def test_fuse_mlx_adapter_aborts_on_zero_changed_tensors(tmp_path: Path, monkeypatch):
+    """fuse_mlx_adapter must abort if post-fuse verification sees 0 modified tensors."""
+    from flash_forge.evolve import fuse_mlx_adapter
+
+    base_dir = tmp_path / "base"
+    adapter_dir = tmp_path / "adapter"
+    save_dir = tmp_path / "fused"
+    base_dir.mkdir()
+    adapter_dir.mkdir()
+
+    calls: list[list[str]] = []
+
+    def _fake_run(argv, **kwargs):
+        calls.append(list(argv))
+        if "mlx_lm.fuse" in argv:
+            save_dir.mkdir(exist_ok=True)
+            return type("P", (), {"returncode": 0, "stdout": "ok", "stderr": ""})()
+        # Post-fuse verification returns 0 changed tensors -> MUST raise RuntimeError!
+        return type("P", (), {"returncode": 0, "stdout": '{"total": 735, "changed": 0, "sha256": "deadbeef"}\n', "stderr": ""})()
+
+    monkeypatch.setattr("flash_forge.evolve.subprocess.run", _fake_run)
+    with pytest.raises(RuntimeError, match="0/735 changed tensors"):
+        fuse_mlx_adapter(base_dir, adapter_dir, save_dir)
+    assert len(calls) == 2
+
+    # When changed > 0, returns structured FuseAudit cleanly
+    def _fake_run_ok(argv, **kwargs):
+        if "mlx_lm.fuse" in argv:
+            save_dir.mkdir(exist_ok=True)
+            return type("P", (), {"returncode": 0, "stdout": "ok", "stderr": ""})()
+        return type("P", (), {"returncode": 0, "stdout": '{"total": 735, "changed": 336, "sha256": "abc123"}\n', "stderr": ""})()
+
+    monkeypatch.setattr("flash_forge.evolve.subprocess.run", _fake_run_ok)
+    audit = fuse_mlx_adapter(base_dir, adapter_dir, save_dir)
+    assert audit.changed_tensors == 336
+    assert audit.total_tensors == 735
+    assert audit.sha256 == "abc123"

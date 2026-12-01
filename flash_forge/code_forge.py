@@ -30,7 +30,9 @@ import ast
 import asyncio
 import json
 import re
+import shutil
 import time
+import warnings
 from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 
@@ -64,6 +66,9 @@ class CodeCandidate:
     starter_api_score: float = 0.0
     runtime_ms: float = 0.0
     latency_s: float = 0.0
+    clean_warnings: list[str] = field(default_factory=list)
+    is_clean: bool = True
+    language: str = "python"
 
     @property
     def total_passed(self) -> int:
@@ -110,6 +115,10 @@ class CodeForgeTrace:
     sample_first_mode: bool = False
     v8_brute_checked: bool = False
     v8_brute_ce_fixed: bool = False
+    target_language: str = "python"
+    winner_clean: bool = True
+    clean_repairs_used: int = 0
+    repair_trajectories: list[dict[str, Any]] = field(default_factory=list)
 
 
 def _emit_event(
@@ -1382,7 +1391,7 @@ def _is_significantly_faster(a: CodeCandidate, b: CodeCandidate) -> bool:
     )
 
 
-def _rank_key(c: CodeCandidate) -> tuple[int, int, int, float, int, int, int, int, float, int, int, float]:
+def _rank_key(c: CodeCandidate) -> tuple[int, int, int, float, int, int, int, int, float, int, int, int, float]:
     rate = (c.total_passed / c.total_checks) if c.total_checks > 0 else 0.0
     n_fail = len(c.failed_tests) + len(c.redteam_failures)
     no_fatal = 1 if (c.fatal_error is None and c.redteam_fatal is None) else 0
@@ -1400,6 +1409,7 @@ def _rank_key(c: CodeCandidate) -> tuple[int, int, int, float, int, int, int, in
         c.diff_majority_hits,
         round(c.starter_api_score, 3),
         fast_tier,
+        1 if c.is_clean else 0,
         -len(c.code),
         -c.runtime_ms,
     )
@@ -1618,6 +1628,632 @@ def _eval_candidate_on_v8_pairs(
     return 0, len(oracle_pairs), {"inp": oracle_pairs[0][0][:400], "exp": oracle_pairs[0][1][:200], "got": res.short_error(200) or "harness_fail"}
 
 
+# ======================================================================
+# CodeForge v9 — Polyglot Compiler + Warning-Clean ("Tests + Clean") Gate
+# ======================================================================
+
+_SUPPORTED_CODE_LANGS = frozenset({"python", "c", "cpp", "fortran", "rust", "go"})
+_LANG_ALIASES = {
+    "py": "python",
+    "python3": "python",
+    "python": "python",
+    "c": "c",
+    "c99": "c",
+    "c11": "c",
+    "c17": "c",
+    "cpp": "cpp",
+    "c++": "cpp",
+    "cxx": "cpp",
+    "cc": "cpp",
+    "fortran": "fortran",
+    "f90": "fortran",
+    "f95": "fortran",
+    "f03": "fortran",
+    "f08": "fortran",
+    "rust": "rust",
+    "rs": "rust",
+    "go": "go",
+    "golang": "go",
+}
+_LANG_FENCE_TAGS: dict[str, tuple[str, ...]] = {
+    "c": ("c", "c99", "c11"),
+    "cpp": ("cpp", "c++", "cxx", "cc"),
+    "fortran": ("fortran", "f90", "f95", "f03", "f08", "f"),
+    "rust": ("rust", "rs"),
+    "go": ("go", "golang"),
+}
+
+_LANG_REQUEST_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
+    ("fortran", re.compile(
+        r"(?:\b(?:write|implement|solve|create|build|provide|fix|optimize|refactor|port)\b[^.\n]{0,55}\b(?:fortran(?:\s*\d+)?|f90|f95|f03|f08)\b|"
+        r"```(?:fortran|f90|f95|f03|f08)\b|!\$omp\b|\bimplicit\s+none\b)",
+        re.IGNORECASE,
+    )),
+    ("cpp", re.compile(
+        r"(?:\b(?:write|implement|solve|create|build|provide|fix|optimize|refactor|port)\b[^.\n]{0,55}\b(?:c\+\+(?:\d+)?|cpp(?:\d+)?)\b|"
+        r"```(?:cpp|c\+\+|cxx)\b|#include\s*<iostream>|std::vector\b)",
+        re.IGNORECASE,
+    )),
+    ("rust", re.compile(
+        r"(?:\b(?:write|implement|solve|create|build|provide|fix|optimize|refactor|port)\b[^.\n]{0,55}\brust\b|"
+        r"```(?:rust|rs)\b|\bfn\s+main\s*\(\s*\))",
+        re.IGNORECASE,
+    )),
+    ("go", re.compile(
+        r"(?:\b(?:write|implement|solve|create|build|provide|fix|optimize|refactor|port)\b[^.\n]{0,55}\b(?:golang|go\s+program|go\s+code|in\s+go)\b|"
+        r"```(?:go|golang)\b|\bpackage\s+main\b)",
+        re.IGNORECASE,
+    )),
+    ("c", re.compile(
+        r"(?:\b(?:write|implement|solve|create|build|provide|fix|optimize|refactor|port)\b[^.\n]{0,45}\b(?:in\s+c(?:99|11|17)?\b|c(?:99|11|17)?\s+(?:program|code|kernel|solution|function))\b|"
+        r"```c\b|#include\s*<stdio\.h>)",
+        re.IGNORECASE,
+    )),
+]
+
+
+def detect_target_language(problem: str, explicit: str = "auto") -> str:
+    """Detect the requested target language (`python`, `c`, `cpp`, `fortran`, `rust`, `go`).
+
+    Defaults conservatively to `"python"` unless the user explicitly specifies a
+    language or the prompt unambiguously requests a compiled language.
+    """
+    exp = (explicit or "auto").strip().lower()
+    if exp and exp != "auto":
+        return _LANG_ALIASES.get(exp, "python")
+    text = problem or ""
+    if re.search(r"```(?:python|py)\b|\bpython\s*3?\b", text, re.IGNORECASE):
+        # If Python is explicitly requested alongside e.g. complexity remarks, stay Python
+        # unless a compiled fence is literally provided as starter code.
+        if not re.search(r"```(?:fortran|f90|f95|cpp|c\+\+|rust|go|c)\b", text, re.IGNORECASE):
+            return "python"
+    for lang, pat in _LANG_REQUEST_PATTERNS:
+        if pat.search(text):
+            return lang
+    return "python"
+
+
+def extract_fenced_code(raw: str, lang: str) -> str:
+    """Extract the cleanest fenced code block for a compiled target language."""
+    if not raw:
+        return ""
+    tags = _LANG_FENCE_TAGS.get(lang, (lang,))
+    blocks: list[tuple[str, str]] = []
+    for m in re.finditer(r"```([A-Za-z0-9_+-]*)[ \t]*\n(.*?)```", raw, re.DOTALL):
+        tag = m.group(1).strip().lower()
+        body = m.group(2).strip()
+        if body:
+            blocks.append((tag, body))
+    preferred = [b for t, b in blocks if t in tags]
+    if preferred:
+        return max(preferred, key=len)
+    untagged = [b for t, b in blocks if not t]
+    if untagged:
+        return max(untagged, key=len)
+    if blocks:
+        return max((b for _, b in blocks), key=len)
+    stripped = raw.strip()
+    markers = {
+        "c": r"\bmain\s*\(",
+        "cpp": r"\bmain\s*\(",
+        "fortran": r"\bprogram\b",
+        "rust": r"\bfn\s+main\s*\(",
+        "go": r"\bpackage\s+main\b",
+    }
+    pat = markers.get(lang)
+    if pat and re.search(pat, stripped, re.IGNORECASE):
+        return stripped
+    return ""
+
+
+def check_python_hygiene(code: str) -> list[str]:
+    """Zero-dependency static hygiene check catching high-signal Python warnings & slop.
+
+    Intentionally strict and low-noise (zero false positives on clean competitive
+    or production Python): catches `SyntaxWarning`, bare `except:`, mutable default
+    arguments, wildcard imports, duplicate dict literal keys, and always-true tuple
+    assertions (`assert (a, b)`).
+    """
+    if not code or not code.strip():
+        return []
+    issues: list[str] = []
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", SyntaxWarning)
+        try:
+            tree = ast.parse(code)
+        except SyntaxError:
+            return []
+    for w in caught:
+        if issubclass(w.category, SyntaxWarning):
+            issues.append(f"line {w.lineno}: SyntaxWarning: {w.message}")
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ExceptHandler) and node.type is None:
+            issues.append(f"line {node.lineno}: bare 'except:' catches BaseException; specify an exception type")
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            all_defaults = list(node.args.defaults) + [d for d in node.args.kw_defaults if d is not None]
+            for d in all_defaults:
+                if isinstance(d, (ast.List, ast.Dict, ast.Set)):
+                    issues.append(f"line {d.lineno}: mutable default argument in '{node.name}()'")
+        elif isinstance(node, ast.ImportFrom):
+            if any(alias.name == "*" for alias in node.names):
+                issues.append(f"line {node.lineno}: wildcard import 'from {node.module or ''} import *'")
+        elif isinstance(node, ast.Assert) and isinstance(node.test, ast.Tuple) and len(node.test.elts) >= 1:
+            issues.append(f"line {node.lineno}: 'assert (...)' with a non-empty tuple is always True")
+        elif isinstance(node, ast.Dict):
+            seen_consts: set[Any] = set()
+            for k in node.keys:
+                if isinstance(k, ast.Constant):
+                    key_id = (type(k.value), k.value)
+                    if key_id in seen_consts:
+                        issues.append(f"line {k.lineno}: duplicate dict literal key {k.value!r}")
+                    seen_consts.add(key_id)
+    return issues[:12]
+
+
+_V9_NATIVE_DRIVER = r'''from __future__ import annotations
+import json, os, re, shutil, subprocess, sys, time
+
+CFG = __CFG_JSON__
+LANG = CFG["lang"]
+SAMPLES = CFG["samples"]
+SRC_NAME = CFG["src_name"]
+PER_CASE_TIMEOUT = float(CFG.get("case_timeout_s", 3.0))
+
+def _norm(s: str) -> str:
+    return "\n".join(ln.rstrip() for ln in str(s).strip().splitlines())
+
+def _extract_warnings(stderr_text: str) -> list[str]:
+    out = []
+    for ln in stderr_text.splitlines():
+        low = ln.lower()
+        if ("warning:" in low or "warning #" in low or "[-w" in low) and "error:" not in low:
+            s = ln.strip()
+            if s and s not in out:
+                out.append(s[:220])
+    return out[:12]
+
+def _compile() -> tuple[bool, str, list[str], list[str], dict[str, str]]:
+    src_text = open(SRC_NAME, "r", encoding="utf-8").read()
+    uses_omp = bool(re.search(r"#\s*pragma\s+omp\b|#\s*include\s*[<\"]omp\.h[>\"]|!\$omp\b|\buse\s+omp_lib\b", src_text, re.I))
+    extra_env = dict(os.environ)
+    if uses_omp:
+        extra_env["OMP_NUM_THREADS"] = "2"
+
+    if LANG in ("c", "cpp"):
+        cands = ("clang++", "g++") if LANG == "cpp" else ("clang", "gcc")
+        cc = next((shutil.which(c) for c in cands if shutil.which(c)), None)
+        if not cc:
+            return False, f"No {LANG.upper()} compiler found ({', '.join(cands)})", [], [], extra_env
+        base_flags = [cc, "-O2", "-Wall", "-Wextra", "-Wpedantic"]
+        if LANG == "cpp":
+            base_flags.insert(1, "-std=c++20")
+        if uses_omp:
+            base_flags.append("-fopenmp")
+        # Try with ASan+UBSan when non-OpenMP; fall back cleanly if runtime lib unavailable.
+        attempts = []
+        if not uses_omp:
+            attempts.append(base_flags + ["-fsanitize=address,undefined", SRC_NAME, "-o", "sol"])
+        attempts.append(base_flags + [SRC_NAME, "-o", "sol"])
+        last_err = ""
+        for idx, argv in enumerate(attempts):
+            p = subprocess.run(argv, capture_output=True, text=True, env=extra_env)
+            if p.returncode == 0:
+                return True, "", _extract_warnings(p.stderr), ["./sol"], extra_env
+            last_err = (p.stderr or p.stdout).strip()
+            if idx == 0 and len(attempts) > 1 and ("sanitize" in last_err.lower() or "asan" in last_err.lower() or "ubsan" in last_err.lower() or "ld:" in last_err.lower()):
+                continue
+            break
+        return False, last_err[:1500], _extract_warnings(last_err), [], extra_env
+
+    if LANG == "fortran":
+        cc = next((shutil.which(c) for c in ("gfortran", "ifx") if shutil.which(c)), None)
+        if not cc:
+            return False, "No Fortran compiler found (gfortran, ifx)", [], [], extra_env
+        if os.path.basename(cc) == "ifx":
+            argv = [cc, "-O2", "-warn", "all"] + (["-qopenmp"] if uses_omp else []) + [SRC_NAME, "-o", "sol"]
+        else:
+            argv = [cc, "-O2", "-Wall", "-Wextra"] + (["-fopenmp"] if uses_omp else []) + [SRC_NAME, "-o", "sol"]
+        p = subprocess.run(argv, capture_output=True, text=True, env=extra_env)
+        if p.returncode != 0:
+            err = (p.stderr or p.stdout).strip()
+            return False, err[:1500], _extract_warnings(err), [], extra_env
+        return True, "", _extract_warnings(p.stderr), ["./sol"], extra_env
+
+    if LANG == "rust":
+        rc = shutil.which("rustc")
+        if not rc:
+            return False, "No Rust compiler found (rustc)", [], [], extra_env
+        p = subprocess.run([rc, "-O", SRC_NAME, "-o", "sol"], capture_output=True, text=True, env=extra_env)
+        if p.returncode != 0:
+            err = (p.stderr or p.stdout).strip()
+            return False, err[:1500], _extract_warnings(err), [], extra_env
+        return True, "", _extract_warnings(p.stderr), ["./sol"], extra_env
+
+    if LANG == "go":
+        go_bin = shutil.which("go")
+        if not go_bin:
+            return False, "No Go compiler found (go)", [], [], extra_env
+        extra_env["GOMAXPROCS"] = "1"
+        extra_env["GOCACHE"] = os.path.abspath(".gocache")
+        os.makedirs(extra_env["GOCACHE"], exist_ok=True)
+        p = subprocess.run([go_bin, "build", "-o", "sol", SRC_NAME], capture_output=True, text=True, env=extra_env)
+        if p.returncode != 0:
+            err = (p.stderr or p.stdout).strip()
+            return False, err[:1500], [], [], extra_env
+        vet = subprocess.run([go_bin, "vet", SRC_NAME], capture_output=True, text=True, env=extra_env)
+        warns = [ln.strip()[:220] for ln in (vet.stderr + "\n" + vet.stdout).splitlines() if ln.strip() and not ln.startswith("#")][:10] if vet.returncode != 0 else []
+        return True, "", warns, ["./sol"], extra_env
+
+    return False, f"Unsupported native language: {LANG}", [], [], extra_env
+
+ok, comp_err, warns, run_argv, run_env = _compile()
+if not ok:
+    print("__FF_V9_NATIVE_JSON__:" + json.dumps({
+        "compiled": False,
+        "compile_error": comp_err,
+        "warnings": warns,
+        "passed": 0,
+        "total": max(1, len(SAMPLES)),
+        "failed": ["compile"],
+        "details": {"compile": comp_err},
+        "runtime_ms": 0.0,
+    }))
+    raise SystemExit(0)
+
+passed = 0
+failed = []
+details = {}
+total_ms = 0.0
+cases = SAMPLES if SAMPLES else [["", None]]
+for idx, pair in enumerate(cases, 1):
+    inp, exp = pair[0], pair[1]
+    t_s = time.perf_counter()
+    try:
+        r = subprocess.run(run_argv, input=inp, text=True, capture_output=True, timeout=PER_CASE_TIMEOUT, env=run_env)
+        total_ms += (time.perf_counter() - t_s) * 1000.0
+        if r.returncode != 0:
+            name = f"sample_{idx}" if exp is not None else "self_run"
+            failed.append(name)
+            details[name] = f"RUNTIME_ERROR (rc={r.returncode}): {(r.stderr or r.stdout).strip()[:400]}"
+        elif exp is not None:
+            got_n = _norm(r.stdout)
+            exp_n = _norm(exp)
+            if got_n == exp_n:
+                passed += 1
+            else:
+                name = f"sample_{idx}"
+                failed.append(name)
+                details[name] = f"got={got_n[:160]!r} expected={exp_n[:160]!r}"
+        else:
+            passed += 1
+    except subprocess.TimeoutExpired:
+        total_ms += PER_CASE_TIMEOUT * 1000.0
+        name = f"sample_{idx}" if exp is not None else "self_run"
+        failed.append(name)
+        details[name] = f"TIMEOUT (>{PER_CASE_TIMEOUT}s)"
+
+print("__FF_V9_NATIVE_JSON__:" + json.dumps({
+    "compiled": True,
+    "compile_error": "",
+    "warnings": warns,
+    "passed": passed,
+    "total": len(cases),
+    "failed": failed,
+    "details": details,
+    "runtime_ms": round(total_ms, 2),
+}))
+'''
+
+
+def _eval_compiled_candidate_sync(
+    cand: CodeCandidate,
+    lang: str,
+    samples: list[tuple[str, str]],
+    timeout_s: float = 25.0,
+) -> None:
+    """Compile and execute a C/C++/Fortran/Rust/Go candidate inside the OS sandbox."""
+    cand.language = lang
+    if not cand.code.strip():
+        cand.syntax_error = f"Empty {lang} code block"
+        cand.is_clean = False
+        return
+    ext = {"c": ".c", "cpp": ".cpp", "fortran": ".f90", "rust": ".rs", "go": ".go"}[lang]
+    src_name = f"solution{ext}"
+    cfg = {
+        "lang": lang,
+        "src_name": src_name,
+        "samples": [[a, b] for a, b in samples],
+        "case_timeout_s": min(max(timeout_s / max(1, len(samples) + 1), 2.5), 8.0),
+    }
+    driver = _V9_NATIVE_DRIVER.replace("__CFG_JSON__", json.dumps(cfg))
+    eff_to = max(timeout_s, 35.0 if lang in ("rust", "go") else 25.0)
+    res = run_python(driver, timeout_s=eff_to, extra_files={src_name: cand.code})
+    parsed: Optional[dict[str, Any]] = None
+    for ln in reversed(res.stdout.splitlines()):
+        if ln.startswith("__FF_V9_NATIVE_JSON__:"):
+            try:
+                parsed = json.loads(ln[len("__FF_V9_NATIVE_JSON__:") :])
+                break
+            except Exception:
+                pass
+    if parsed is None:
+        cand.fatal_error = res.short_error(350) or "Sandbox execution failed"
+        cand.tests_passed = 0
+        cand.tests_total = max(1, len(samples))
+        cand.failed_tests = ["sandbox_fatal"]
+        cand.failure_details = {"sandbox_fatal": cand.fatal_error}
+        cand.is_clean = False
+        return
+    cand.clean_warnings = [str(w) for w in parsed.get("warnings", [])]
+    cand.is_clean = len(cand.clean_warnings) == 0
+    cand.runtime_ms = float(parsed.get("runtime_ms", 0.0))
+    cand.tests_passed = int(parsed.get("passed", 0))
+    cand.tests_total = int(parsed.get("total", max(1, len(samples))))
+    cand.failed_tests = [str(x) for x in parsed.get("failed", [])]
+    cand.failure_details = {str(k): str(v) for k, v in (parsed.get("details") or {}).items()}
+    if not parsed.get("compiled"):
+        cand.syntax_error = str(parsed.get("compile_error") or "CompileError")[:1200]
+        cand.is_clean = False
+    else:
+        cand.syntax_error = None
+
+
+async def _solve_compiled_code(
+    client: TensorFoldClient,
+    skills: SkillPack,
+    memory: EpisodicMemory,
+    problem: str,
+    lang: str,
+    *,
+    num_wave1_streams: int = 4,
+    sandbox_timeout_s: float = 25.0,
+    deep: bool = False,
+    max_code_repairs: int = 2,
+    enable_clean_gate: bool = True,
+    on_event: Optional[Callable[[dict[str, Any]], None]] = None,
+) -> CodeForgeTrace:
+    """Polyglot Compiler-Feedback + Warning-Clean ("Tests + Clean") TIR solver for C/C++/Fortran/Rust/Go."""
+    t0 = time.perf_counter()
+    trace = CodeForgeTrace(target_language=lang)
+    prob_clean = problem.strip()
+    pinned_samples = _extract_prompt_io_samples(prob_clean)
+    trace.sample_first_mode = bool(pinned_samples)
+    trace.oracle_test_names = (
+        [f"sample_{i}" for i in range(1, len(pinned_samples) + 1)] if pinned_samples else ["self_run"]
+    )
+
+    lessons_block = memory.format_prompt_block(problem, domain="code", limit=3)
+    if lessons_block:
+        trace.lessons_used = lessons_block.count("\n- [")
+
+    lang_label = {"c": "C", "cpp": "C++20", "fortran": "Fortran 90+", "rust": "Rust", "go": "Go"}[lang]
+    fence_tag = {"c": "c", "cpp": "cpp", "fortran": "fortran", "rust": "rust", "go": "go"}[lang]
+    shared_sys = (
+        f"You are a principal {lang_label} systems and HPC engineer running inside a strict compiler-verified "
+        f"sandbox (`-Wall -Wextra` + sanitizers). Write clean, warning-free, memory-safe {lang_label} code."
+    )
+    if lessons_block:
+        shared_sys += "\n\n" + lessons_block
+
+    io_note = (
+        f"\n\nCONTRACT: Output ONE complete, self-contained fenced ```{fence_tag}``` program that compiles with "
+        f"ZERO warnings and matches all sample I/O exactly."
+        if pinned_samples
+        else f"\n\nCONTRACT: Output ONE complete, self-contained fenced ```{fence_tag}``` program (with a `main` / `program` "
+        f"entry point and internal self-tests/assertions) that compiles with ZERO warnings and exits with status 0."
+    )
+    think_code = 1200 if deep else 700
+    all_roles = [
+        ("radically_simple", skills.card("race_minimal"), 0.15, 101, max(500, think_code - 100)),
+        ("first_principles", skills.card("race_first_principles"), 0.45, 202, think_code + 100),
+        ("edge_skeptic", skills.card("race_skeptic"), 0.40, 303, think_code),
+        ("alt_algorithm", skills.card("race_alt"), 0.65, 404, think_code),
+    ]
+    roles = all_roles[: max(1, min(num_wave1_streams, len(all_roles)))]
+    specs = [
+        CallSpec(
+            messages=[
+                {"role": "system", "content": shared_sys},
+                {"role": "user", "content": f"PROBLEM:\n{prob_clean}{io_note}\n\nROLE ({rname}):\n{rcard}"},
+            ],
+            tag=f"w1_{lang}_{rname}",
+            max_tokens=tb + 2900,
+            temperature=temp,
+            seed=seed,
+            enable_thinking=True,
+            thinking_budget=tb,
+            loop_guard=True,
+        )
+        for rname, rcard, temp, seed, tb in roles
+    ]
+
+    clean_state = {"clean_perfect": 0}
+    repairs_budget = max(0, int(max_code_repairs))
+
+    async def _run_native_slot(idx: int, role_tuple: tuple[str, str, float, int, int], spec: CallSpec) -> tuple[int, CodeCandidate, list[dict[str, Any]]]:
+        rname = role_tuple[0]
+        local_trajs: list[dict[str, Any]] = []
+        try:
+            res = await client.complete(spec)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            return idx, CodeCandidate(name=rname, wave=1, code="", raw_content="", syntax_error=f"LLM_ERROR: {exc}", is_clean=False, language=lang), local_trajs
+
+        code = extract_fenced_code(res.content, lang) if res.ok else ""
+        cand = CodeCandidate(
+            name=rname,
+            wave=1,
+            code=code,
+            raw_content=res.content if res.ok else "",
+            latency_s=float(getattr(res, "latency_s", 0.0) or 0.0),
+            language=lang,
+        )
+        await asyncio.to_thread(_eval_compiled_candidate_sync, cand, lang, pinned_samples, sandbox_timeout_s)
+
+        # Compiler-Feedback + Warning-Clean ("Tests + Clean") TIR Self-Repair Loop
+        for attempt in range(1, repairs_budget + 1):
+            needs_fix = (not cand.perfect) or (enable_clean_gate and not cand.is_clean)
+            if not needs_fix or not cand.code:
+                break
+            if clean_state["clean_perfect"] >= 2:
+                break
+            fb_parts: list[str] = []
+            if cand.syntax_error:
+                fb_parts.append(f"COMPILER ERROR:\n{cand.syntax_error[:1100]}")
+            if cand.fatal_error:
+                fb_parts.append(f"SANDBOX/RUNTIME FATAL:\n{cand.fatal_error[:500]}")
+            for fn in cand.failed_tests[:3]:
+                if fn != "compile":
+                    fb_parts.append(f"FAILED {fn}: {cand.failure_details.get(fn, 'failed')[:400]}")
+            if enable_clean_gate and cand.clean_warnings:
+                fb_parts.append("COMPILER WARNINGS (must compile cleanly with 0 warnings):\n" + "\n".join(cand.clean_warnings[:8]))
+            if not fb_parts:
+                break
+            feedback_str = "\n\n".join(fb_parts)
+            stage_label = "compiler_clean_repair" if (cand.perfect and not cand.is_clean) else "compiler_tir_repair"
+            fix_user = (
+                f"PROBLEM:\n{prob_clean}{io_note}\n\n"
+                f"YOUR PREVIOUS {lang_label} IMPLEMENTATION (`{rname}`):\n```{fence_tag}\n{cand.code[:7500]}\n```\n\n"
+                f"COMPILER & EXECUTION FEEDBACK:\n{feedback_str}\n\n"
+                f"TASK: Fix EVERY compiler error, sanitizer/runtime bug, test mismatch, AND compiler warning cleanly. "
+                f"Output ONLY one complete fenced ```{fence_tag}``` block."
+            )
+            try:
+                fix_res = await client.complete(
+                    CallSpec(
+                        messages=[
+                            {"role": "system", "content": shared_sys},
+                            {"role": "user", "content": fix_user},
+                        ],
+                        tag=f"{spec.tag}_fix{attempt}",
+                        max_tokens=3000,
+                        temperature=0.15,
+                        seed=int(spec.seed or 0) + 1000 * attempt,
+                        enable_thinking=True,
+                        thinking_budget=500,
+                        loop_guard=True,
+                    )
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                break
+            if not fix_res.ok:
+                break
+            rep_code = extract_fenced_code(fix_res.content, lang)
+            rep_cand = CodeCandidate(
+                name=rname,
+                wave=1,
+                code=rep_code,
+                raw_content=fix_res.content,
+                latency_s=cand.latency_s + float(getattr(fix_res, "latency_s", 0.0) or 0.0),
+                language=lang,
+            )
+            await asyncio.to_thread(_eval_compiled_candidate_sync, rep_cand, lang, pinned_samples, sandbox_timeout_s)
+            # Strictly non-regressive promotion: only adopt if rank strictly improves!
+            if _rank_key(rep_cand) > _rank_key(cand):
+                if stage_label == "compiler_clean_repair" and rep_cand.is_clean and rep_cand.perfect:
+                    trace.clean_repairs_used += 1
+                if rep_cand.perfect:
+                    local_trajs.append({
+                        "stage": stage_label,
+                        "language": lang,
+                        "problem": prob_clean[:4000],
+                        "initial_code": cand.code,
+                        "feedback": feedback_str[:1800],
+                        "repaired_code": rep_cand.code,
+                        "initial_passed": cand.perfect,
+                        "repaired_passed": rep_cand.perfect,
+                        "initial_clean": cand.is_clean,
+                        "repaired_clean": rep_cand.is_clean,
+                    })
+                cand = rep_cand
+            else:
+                break
+
+        if cand.perfect and cand.is_clean:
+            clean_state["clean_perfect"] += 1
+        return idx, cand, local_trajs
+
+    tasks = [asyncio.create_task(_run_native_slot(i, r, s)) for i, (r, s) in enumerate(zip(roles, specs))]
+    task_to_name = {t: r[0] for t, r in zip(tasks, roles)}
+    ordered: list[Optional[CodeCandidate]] = [None] * len(roles)
+    pending: set[asyncio.Task[Any]] = set(tasks)
+    try:
+        while pending:
+            done_set, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+            for dt in done_set:
+                idx, cand, trajs = dt.result()
+                ordered[idx] = cand
+                trace.repair_trajectories.extend(trajs)
+                _emit_event(
+                    on_event,
+                    {
+                        "engine": "code",
+                        "event": "slot_done",
+                        "wave": 1,
+                        "language": lang,
+                        "slot": cand.name,
+                        "passed": cand.tests_passed,
+                        "total": cand.tests_total,
+                        "perfect": cand.perfect,
+                        "clean": cand.is_clean,
+                        "warnings": len(cand.clean_warnings),
+                        "runtime_ms": round(cand.runtime_ms, 2),
+                        "latency_s": round(cand.latency_s, 3),
+                    },
+                )
+            if not deep and clean_state["clean_perfect"] >= 2 and pending:
+                cancelled_slots = [task_to_name[lag] for lag in pending]
+                for lag in pending:
+                    lag.cancel()
+                await asyncio.gather(*pending, return_exceptions=True)
+                trace.early_aborted_slots = len(pending)
+                _emit_event(
+                    on_event,
+                    {
+                        "engine": "code",
+                        "event": "early_abort",
+                        "wave": 1,
+                        "language": lang,
+                        "early_aborted_slots": trace.early_aborted_slots,
+                        "cancelled_slots": cancelled_slots,
+                    },
+                )
+                break
+    except BaseException:
+        for lag in pending:
+            lag.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+        raise
+
+    trace.wave1_candidates = [c for c in ordered if c is not None]
+    ranked = sorted(trace.wave1_candidates, key=_rank_key, reverse=True)
+    winner = ranked[0]
+    trace.verified = winner.perfect
+    trace.winner_clean = winner.is_clean
+    trace.winner_name = winner.name
+    trace.winner_code = winner.code
+    trace.wall_s = time.perf_counter() - t0
+    _emit_event(
+        on_event,
+        {
+            "engine": "code",
+            "event": "done",
+            "language": lang,
+            "winner_name": trace.winner_name,
+            "verified": trace.verified,
+            "clean": trace.winner_clean,
+            "early_aborted_slots": trace.early_aborted_slots,
+            "wall_s": round(trace.wall_s, 3),
+        },
+    )
+    return trace
+
+
 async def solve_code(
     client: TensorFoldClient,
     skills: SkillPack,
@@ -1629,12 +2265,33 @@ async def solve_code(
     deep: bool = False,
     external_test_code: Optional[str] = None,
     max_code_repairs: int = 1,
+    max_wave1_repairs_total: int = 2,
     enable_brute_fuzz: bool = True,
+    brute_fuzz_mode: str = "smart",
+    enable_clean_gate: bool = True,
+    max_clean_repairs: int = 1,
+    target_language: str = "auto",
     on_event: Optional[Callable[[dict[str, Any]], None]] = None,
 ) -> CodeForgeTrace:
     """Solve a hard coding, algorithmic, or debugging task via Unified Consensus Verification."""
+    resolved_lang = detect_target_language(problem, explicit=target_language)
+    if resolved_lang != "python" and not external_test_code:
+        return await _solve_compiled_code(
+            client,
+            skills,
+            memory,
+            problem,
+            resolved_lang,
+            num_wave1_streams=num_wave1_streams,
+            sandbox_timeout_s=max(sandbox_timeout_s, 20.0),
+            deep=deep,
+            max_code_repairs=max(max_code_repairs, 2) if max_code_repairs > 0 else 0,
+            enable_clean_gate=enable_clean_gate,
+            on_event=on_event,
+        )
+
     t0 = time.perf_counter()
-    trace = CodeForgeTrace()
+    trace = CodeForgeTrace(target_language="python")
 
     lessons_block = memory.format_prompt_block(problem, domain="code", limit=3)
     if lessons_block:
@@ -1752,6 +2409,7 @@ async def solve_code(
         trace.oracle_code = oracle_code
         oracle_fn_map = _extract_test_functions(oracle_code)
         trace.oracle_test_names = list(oracle_fn_map.keys())
+        w1_budget_state = {"perfect": 0, "repairs": 0}
 
         async def _run_w1_slot(
             idx: int,
@@ -1786,11 +2444,20 @@ async def solve_code(
                 [cand], oracle_code, len(oracle_fn_map), "", 0, eff_timeout, stdin_mode=stdin_mode
             )
             _apply_matrix_scores([cand], o_mat, set(), is_redteam=False)
+            if cand.perfect:
+                w1_budget_state["perfect"] += 1
 
-            # CodeForge v8 Inline Wave-1 Executable TIR Self-Repair (zero cross-slot anchoring):
-            # Fix a 1-line bug, runtime error, or failing official sample in-place without discarding
-            # an otherwise sound algorithm (still cancelled immediately if 2 other slots pass first!).
-            if max_code_repairs > 0 and not cand.perfect and cand.code:
+            # CodeForge v9 Budgeted Inline Wave-1 Executable TIR Self-Repair (zero cross-slot anchoring):
+            # Skips redundant repairs once >=2 independent slots already pass 100% of samples or
+            # once `max_wave1_repairs_total` is exhausted, cutting wasted calls on easy problems.
+            can_repair_now = (
+                max_code_repairs > 0
+                and not cand.perfect
+                and bool(cand.code)
+                and (deep or w1_budget_state["perfect"] < 2)
+                and (deep or max_wave1_repairs_total <= 0 or w1_budget_state["repairs"] < max_wave1_repairs_total)
+            )
+            if can_repair_now:
                 diag_parts: list[str] = []
                 if cand.syntax_error:
                     diag_parts.append(f"SYNTAX ERROR: {cand.syntax_error[:350]}")
@@ -1801,10 +2468,12 @@ async def solve_code(
                     src_snip = oracle_fn_map.get(fname, "")[:600]
                     diag_parts.append(f"FAILED {fname}: {detail}" + (f"\nTEST:\n{src_snip}" if src_snip else ""))
                 if diag_parts:
+                    w1_budget_state["repairs"] += 1
+                    feedback_str = "\n\n".join(diag_parts)
                     fix_user = (
                         f"PROBLEM:\n{prob_clean}{stdin_impl_note}\n\n"
                         f"YOUR PREVIOUS IMPLEMENTATION (`{slot_name}`):\n```python\n{cand.code[:7500]}\n```\n\n"
-                        f"EXECUTION FEEDBACK:\n" + "\n\n".join(diag_parts)
+                        f"EXECUTION FEEDBACK:\n{feedback_str}"
                         + "\n\nTASK: Fix the exact algorithmic or implementation bug cleanly (do NOT hardcode sample outputs). "
                         "Ensure clean time/space complexity for maximum constraints. Output ONLY one complete fenced ```python``` block."
                     )
@@ -1842,6 +2511,20 @@ async def solve_code(
                         )
                         _apply_matrix_scores([repaired], rep_mat, set(), is_redteam=False)
                         if _rank_key(repaired) > _rank_key(cand):
+                            if repaired.perfect:
+                                w1_budget_state["perfect"] += 1
+                                trace.repair_trajectories.append({
+                                    "stage": "w1_tir_repair",
+                                    "language": "python",
+                                    "problem": prob_clean[:4000],
+                                    "initial_code": cand.code,
+                                    "feedback": feedback_str[:1800],
+                                    "repaired_code": repaired.code,
+                                    "initial_passed": cand.perfect,
+                                    "repaired_passed": repaired.perfect,
+                                    "initial_clean": cand.is_clean,
+                                    "repaired_clean": repaired.is_clean,
+                                })
                             cand = repaired
                             o_mat = rep_mat
             return idx, cand, o_mat
@@ -2531,6 +3214,7 @@ async def solve_code(
         and pinned_samples
         and not external_test_code
         and enable_brute_fuzz
+        and brute_fuzz_mode != "off"
         and can_stream
     ):
         all_now = trace.wave1_candidates + trace.wave2_candidates
@@ -2550,7 +3234,22 @@ async def solve_code(
             if len(unique_passers) >= 4:
                 break
 
-        if unique_passers:
+        # Smart-Triggered Sound Brute-Fuzzer (CodeForge v9):
+        # Skip unconditional fuzzer calls when >=2 independent Wave-1 algorithms already pass
+        # >=3 official samples cleanly with zero behavioral divergence (saving 1-3 calls on easy tasks),
+        # while ALWAYS triggering on single survivors, thin <=2-sample prompts, Wave-2 rescues,
+        # behavioral disagreement, or deep/"always" mode.
+        _, passer_divs = _analyze_behavioral_consensus(unique_passers) if len(unique_passers) >= 2 else ({}, [])
+        should_run_brute = bool(unique_passers) and (
+            brute_fuzz_mode == "always"
+            or deep
+            or len(sample_passers) <= 1
+            or trace.wave2_triggered
+            or len(pinned_samples) <= 2
+            or bool(passer_divs)
+        )
+
+        if should_run_brute:
             try:
                 fuzz_res = await client.complete(
                     CallSpec(
@@ -2682,12 +3381,113 @@ async def solve_code(
                                         c_rep.diff_counterexample_wins += (3 if rp == rt else 2)
                                         promoted_any = True
                                         trace.v8_brute_ce_fixed = True
+                                        trace.repair_trajectories.append({
+                                            "stage": "counterexample_repair",
+                                            "language": "python",
+                                            "problem": prob_clean[:4000],
+                                            "initial_code": leader_cand.code,
+                                            "feedback": (
+                                                f"MINIMAL PROVEN COUNTEREXAMPLE ({leader_p}/{leader_t} brute tests):\n"
+                                                f"INPUT: {leader_ce['inp'][:400]}\n"
+                                                f"EXPECTED: {leader_ce['exp'][:200]}\n"
+                                                f"GOT: {leader_ce['got'][:200]}"
+                                            ),
+                                            "repaired_code": c_rep.code,
+                                            "initial_passed": False,
+                                            "repaired_passed": rp == rt,
+                                            "initial_clean": leader_cand.is_clean,
+                                            "repaired_clean": len(check_python_hygiene(c_rep.code)) == 0,
+                                        })
                                     else:
                                         c_rep.diff_counterexample_losses += 2
                                 if promoted_any:
                                     for pc, _, _, _ in passer_scores:
                                         pc.diff_counterexample_losses += 1
                             trace.wave2_candidates.extend(ce_cands)
+
+    # ------------------------------------------------------------------
+    # STAGE 4 (CodeForge v9): Zero-FP Python Hygiene Gate & Clean-Code TIR Repair
+    # ------------------------------------------------------------------
+    all_final_cands = trace.wave1_candidates + trace.wave2_candidates
+    if enable_clean_gate:
+        for cand in all_final_cands:
+            if cand.code and cand.syntax_error is None:
+                cand.clean_warnings = check_python_hygiene(cand.code)
+                cand.is_clean = len(cand.clean_warnings) == 0
+
+    ranked_pre_clean = sorted(all_final_cands, key=_rank_key, reverse=True)
+    if (
+        enable_clean_gate
+        and max_clean_repairs > 0
+        and can_stream
+        and ranked_pre_clean
+        and ranked_pre_clean[0].perfect
+        and not ranked_pre_clean[0].is_clean
+        and ranked_pre_clean[0].clean_warnings
+    ):
+        dirty_leader = ranked_pre_clean[0]
+        warn_text = "\n".join(f"- {w}" for w in dirty_leader.clean_warnings[:8])
+        clean_user = (
+            f"PROBLEM:\n{prob_clean}{stdin_impl_note}\n\n"
+            f"PASSING IMPLEMENTATION WITH STATIC WARNINGS (`{dirty_leader.name}`):\n"
+            f"```python\n{dirty_leader.code[:7500]}\n```\n\n"
+            f"STATIC HYGIENE WARNINGS TO ELIMINATE:\n{warn_text}\n\n"
+            "TASK: Remove EVERY warning above while preserving exact behavior, signatures, and performance. "
+            "Output ONLY one complete fenced ```python``` block."
+        )
+        try:
+            clean_res = await client.complete(
+                CallSpec(
+                    messages=[
+                        {"role": "system", "content": shared_sys},
+                        {"role": "user", "content": clean_user},
+                    ],
+                    tag="v9_clean_repair",
+                    max_tokens=2900,
+                    temperature=0.1,
+                    seed=9091,
+                    enable_thinking=True,
+                    thinking_budget=350,
+                    loop_guard=True,
+                )
+            )
+        except Exception:
+            clean_res = None
+        if clean_res is not None and clean_res.ok:
+            c_rep = _parse_candidates(
+                [("v9_clean_repair", "", 0.1, 9091, 350)],
+                [clean_res],
+                wave=3,
+                starter_imports=starter_imports,
+                starter_symbols=starter_symbols,
+            )[0]
+            kept_oracle_cnt = max(1, len([n for n in oracle_fn_map if n not in dropped_oracle]))
+            c_o_mat, _ = await _evaluate_wave(
+                [c_rep], oracle_code, kept_oracle_cnt, "", 0, eff_timeout, stdin_mode=stdin_mode
+            )
+            _apply_matrix_scores([c_rep], c_o_mat, dropped_oracle, is_redteam=False)
+            if c_rep.code and c_rep.syntax_error is None:
+                c_rep.clean_warnings = check_python_hygiene(c_rep.code)
+                c_rep.is_clean = len(c_rep.clean_warnings) == 0
+            # Inherit proven counterexample standing ONLY if clean repair still passes every test
+            if c_rep.perfect and c_rep.is_clean and c_rep.total_passed >= dirty_leader.total_passed:
+                c_rep.diff_counterexample_wins = dirty_leader.diff_counterexample_wins
+                c_rep.diff_counterexample_losses = dirty_leader.diff_counterexample_losses
+                c_rep.diff_majority_hits = dirty_leader.diff_majority_hits
+                trace.wave2_candidates.append(c_rep)
+                trace.clean_repairs_used += 1
+                trace.repair_trajectories.append({
+                    "stage": "compiler_clean_repair",
+                    "language": "python",
+                    "problem": prob_clean[:4000],
+                    "initial_code": dirty_leader.code,
+                    "feedback": f"STATIC HYGIENE WARNINGS:\n{warn_text}",
+                    "repaired_code": c_rep.code,
+                    "initial_passed": True,
+                    "repaired_passed": True,
+                    "initial_clean": False,
+                    "repaired_clean": True,
+                })
 
     # ------------------------------------------------------------------
     # FINAL SELECTION: Ranked Best + Runtime/TLE-Aware Consensus-Respecting Tie-Break
@@ -2711,6 +3511,7 @@ async def solve_code(
         and (c.diff_counterexample_wins - c.diff_counterexample_losses) == winner_ce_net
         and c.diff_majority_hits == winner.diff_majority_hits
         and ((_runtime_tier(c.runtime_ms) if c.perfect else 0) == winner_tier)
+        and c.is_clean == winner.is_clean
     ]
     unique_tied: list[CodeCandidate] = []
     seen_codes: set[str] = set()
@@ -2781,6 +3582,7 @@ async def solve_code(
         trace.recovered_by_redteam_or_wave2 = True
 
     trace.verified = winner.perfect
+    trace.winner_clean = winner.is_clean
     trace.winner_name = winner.name
     trace.winner_code = winner.code
     trace.wall_s = time.perf_counter() - t0
@@ -2789,8 +3591,10 @@ async def solve_code(
         {
             "engine": "code",
             "event": "done",
+            "language": trace.target_language,
             "winner_name": trace.winner_name,
             "verified": trace.verified,
+            "clean": trace.winner_clean,
             "unanimous_fastpath": trace.unanimous_fastpath,
             "sample_first_mode": trace.sample_first_mode,
             "early_aborted_slots": trace.early_aborted_slots,

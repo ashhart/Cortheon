@@ -73,6 +73,21 @@ Every arm ran **oracle-free** on the exact same 32 official AtCoder ABC Hard pro
 - **`CodeForge v8`** adds inline Wave-1 TIR sample-diff self-repair plus Stage-3.5 sound-oracle brute-force differential fuzzing (gated strictly on 100% pass of verbatim official public samples for 0% false positives), eliminating `v7`'s lone regression (`abc394_f` → AC 43/43) to achieve **ZERO REGRESSIONS vs Vanilla (`+11/−0`, exact McNemar `p = 0.000977***`)** and rescuing hidden-test bugs live via `v8_ce_rewrite` on `abc393_e` and `abc398_d` (AC 43/43 each), at an honest `+2.09` call / `+79.6s` wall tradeoff relative to `v7`.
 - On a separate 20-problem AtCoder ARC Hard slice (`GLM-5.3-Flash-TFQ3`), ultra-hard ARC tasks remained challenging for 3-bit local weights (`0/20 → 2/20` pre-v7).
 
+### 2b. Live Polyglot C++20 `"Tests + Clean"` (`CodeForge v9`) & `Cortheon Evolve v2` Rollback Guard (`Qwen2.5-7B-Instruct-4bit`)
+
+20 locked held-out C++20 systems/algorithms tasks (`EV01..EV20`, 0% overlap with 20 disjoint train tasks `TR01..TR20`) graded on hidden judge tests under strict `clang++ -std=c++20 -O2 -Wall -Wextra -Wpedantic -fsanitize=address,undefined` ([`results/official_cpp20_codeforge_v9_evolve2_qwen25_7b.json`](results/official_cpp20_codeforge_v9_evolve2_qwen25_7b.json)):
+
+| Model Checkpoint & Arm | Passes Tests `k/20` `[95% CI]` | **Tests + Clean (`0` warns, `0` UB)** `[95% CI]` | Avg Calls | Avg Wall | Paired vs `vanilla_b1` (Tests / Clean) |
+|---|---:|---:|---:|---:|---|
+| Base `vanilla_b1` | `9/20 (45.0%)` `[25.8, 65.8]` | `7/20 (35.0%)` `[18.1, 56.7]` | `1.00` | `3.7s` | Baseline |
+| Base `blind_retry_b2` *(zero compiler feedback)* | `10/20 (50.0%)` `[29.9, 70.1]` | `8/20 (40.0%)` `[21.9, 61.3]` | `2.00` | `7.7s` | `+5.0 pts` / `+5.0 pts` |
+| **Base `codeforge_v9`** *(compiler + warning-clean TIR)* | **`12/20 (60.0%)`** `[38.7, 78.1]` | **`10/20 (50.0%)`** `[29.9, 70.1]` | `3.80` | `16.6s` | **`+15.0 pts`** (`+4/−1`) / **`+15.0 pts`** (`+4/−1`) |
+| Gen-1 Fused `vanilla_b1` *(16-task LoRA)* | `8/20 (40.0%)` `[21.9, 61.3]` | `6/20 (30.0%)` `[14.6, 51.9]` | `1.00` | `3.4s` | Gen-1 gate: **`REJECTED`** (`+1/−2`) |
+| **Gen-1 Fused `codeforge_v9`** | **`12/20 (60.0%)`** `[38.7, 78.1]` | **`9/20 (45.0%)`** `[25.8, 65.8]` | `3.65` | `12.0s` | **`+20.0 pts`** (`+4/−0`) / **`+15.0 pts`** (`+3/−0`) |
+| **Pooled `codeforge_v9` vs `vanilla_b1` (`n=40`)** | **`17/40 → 24/40 (60.0%)`** | **`13/40 → 19/40 (47.5%)`** | `3.73` | `14.3s` | **`+8/−1` (`p=0.0391*`)** / **`+7/−1` (`p=0.0703`)** |
+
+- **Honest Evolve v2 Rollback Proof:** Although dual-seed `mlx-lm` LoRA validation loss plunged `63%` (`0.317 → 0.116`, direct-fused `336/735` tensors, `sha256: 678a4db4`), training on only `16` unique tasks overfit slightly on held-out tasks (`−1` single-shot, `−1` verified). Running `cortheon evolve --gate-arm vanilla_b1 --gate-verified-arm codeforge_v9` caught the silent overfit immediately and **automatically rolled back (`REJECTED`, `composite = −41.25`)**.
+
 ---
 
 ## 3. Official Untouched External Benchmarks (200 Paired Runs Across 3 Model Families)

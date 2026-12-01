@@ -1,0 +1,1496 @@
+{
+  "dataset": "Cortheon C++20 Systems & Algorithms Held-Out 20 (EV01..EV20, strict 0% train overlap)",
+  "compiler_judge": "clang++ -std=c++20 -O2 -Wall -Wextra -Wpedantic -fsanitize=address,undefined (hidden judge tests)",
+  "model": "Qwen2.5-7B-Instruct-4bit (mlx-community)",
+  "engine": "CodeForge v9 (Polyglot C++20 Compiler-Feedback + Warning-Clean TIR Gate) + Cortheon Evolve v2 (Multi-Turn Repair-Trajectory LoRA + Verified MLX Fuse + Dual-Regime McNemar Gate)",
+  "gen0_base_summary": {
+    "vanilla_b1": {
+      "total": 20,
+      "passed_tests": 9,
+      "passed_tests_pct": 45.0,
+      "passed_tests_ci95": [
+        25.82,
+        65.79
+      ],
+      "tests_and_clean": 7,
+      "tests_and_clean_pct": 35.0,
+      "tests_and_clean_ci95": [
+        18.12,
+        56.71
+      ],
+      "avg_calls": 1.0,
+      "avg_wall_s": 3.68
+    },
+    "blind_retry_b2": {
+      "total": 20,
+      "passed_tests": 10,
+      "passed_tests_pct": 50.0,
+      "passed_tests_ci95": [
+        29.93,
+        70.07
+      ],
+      "tests_and_clean": 8,
+      "tests_and_clean_pct": 40.0,
+      "tests_and_clean_ci95": [
+        21.88,
+        61.34
+      ],
+      "avg_calls": 2.0,
+      "avg_wall_s": 7.67
+    },
+    "codeforge_v9": {
+      "total": 20,
+      "passed_tests": 12,
+      "passed_tests_pct": 60.0,
+      "passed_tests_ci95": [
+        38.66,
+        78.12
+      ],
+      "tests_and_clean": 10,
+      "tests_and_clean_pct": 50.0,
+      "tests_and_clean_ci95": [
+        29.93,
+        70.07
+      ],
+      "avg_calls": 3.8,
+      "avg_wall_s": 16.57
+    }
+  },
+  "gen1_fused_summary": {
+    "vanilla_b1": {
+      "total": 20,
+      "passed_tests": 8,
+      "passed_tests_pct": 40.0,
+      "passed_tests_ci95": [
+        21.88,
+        61.34
+      ],
+      "tests_and_clean": 6,
+      "tests_and_clean_pct": 30.0,
+      "tests_and_clean_ci95": [
+        14.55,
+        51.9
+      ],
+      "avg_calls": 1.0,
+      "avg_wall_s": 3.39
+    },
+    "codeforge_v9": {
+      "total": 20,
+      "passed_tests": 12,
+      "passed_tests_pct": 60.0,
+      "passed_tests_ci95": [
+        38.66,
+        78.12
+      ],
+      "tests_and_clean": 9,
+      "tests_and_clean_pct": 45.0,
+      "tests_and_clean_ci95": [
+        25.82,
+        65.79
+      ],
+      "avg_calls": 3.65,
+      "avg_wall_s": 11.98
+    }
+  },
+  "pairwise_codeforge_v9": {
+    "gen0_tests_and_clean_vs_vanilla_b1": {
+      "n": 20,
+      "base_k": 7,
+      "treat_k": 10,
+      "delta_pct": 15.0,
+      "n11": 6,
+      "fixed": 4,
+      "broken": 1,
+      "n00": 9,
+      "mcnemar_exact_p": 0.375
+    },
+    "gen0_tests_and_clean_vs_blind_retry_b2": {
+      "n": 20,
+      "base_k": 8,
+      "treat_k": 10,
+      "delta_pct": 10.0,
+      "n11": 7,
+      "fixed": 3,
+      "broken": 1,
+      "n00": 9,
+      "mcnemar_exact_p": 0.625
+    },
+    "gen0_passed_tests_vs_vanilla_b1": {
+      "n": 20,
+      "base_k": 9,
+      "treat_k": 12,
+      "delta_pct": 15.0,
+      "n11": 8,
+      "fixed": 4,
+      "broken": 1,
+      "n00": 7,
+      "mcnemar_exact_p": 0.375
+    },
+    "gen1_tests_and_clean_vs_vanilla_b1": {
+      "n": 20,
+      "base_k": 6,
+      "treat_k": 9,
+      "delta_pct": 15.0,
+      "n11": 6,
+      "fixed": 3,
+      "broken": 0,
+      "n00": 11,
+      "mcnemar_exact_p": 0.25
+    },
+    "gen1_passed_tests_vs_vanilla_b1": {
+      "n": 20,
+      "base_k": 8,
+      "treat_k": 12,
+      "delta_pct": 20.0,
+      "n11": 8,
+      "fixed": 4,
+      "broken": 0,
+      "n00": 8,
+      "mcnemar_exact_p": 0.125
+    },
+    "pooled_40_passed_tests_vs_vanilla_b1": {
+      "n": 40,
+      "base_k": 17,
+      "treat_k": 24,
+      "fixed": 8,
+      "broken": 1,
+      "mcnemar_exact_p": 0.039062
+    },
+    "pooled_40_tests_and_clean_vs_vanilla_b1": {
+      "n": 40,
+      "base_k": 13,
+      "treat_k": 19,
+      "fixed": 7,
+      "broken": 1,
+      "mcnemar_exact_p": 0.070312
+    }
+  },
+  "evolve_v2_cycle": {
+    "train_source": "20 strictly disjoint C++20 tasks (TR01..TR20, 0% overlap with EV01..EV20)",
+    "curriculum_summary": {
+      "total_input": 24,
+      "kept_unique": 19,
+      "dropped_unverified": 0,
+      "dropped_leakage": 0,
+      "dropped_dirty": 5,
+      "deduplicated": 0,
+      "multiturn_count": 1,
+      "train_unique": 16,
+      "train_weighted_rows": 17,
+      "valid_rows": 3,
+      "total_weight": 20.5,
+      "by_stage": {
+        "fast_distill": 18,
+        "compiler_clean_repair": 1
+      },
+      "by_language": {
+        "cpp": 19
+      }
+    },
+    "training": {
+      "framework": "mlx-lm 0.32.2 (Apple Silicon Metal GPU)",
+      "fine_tune_type": "lora",
+      "num_layers": 16,
+      "rank": 8,
+      "iters": 40,
+      "learning_rate": 2e-05,
+      "mask_prompt": true,
+      "adapters": [
+        {
+          "name": "adapter_a50",
+          "seed": 42,
+          "val_loss_init": 0.317,
+          "val_loss_20": 0.117,
+          "val_loss_40": 0.116,
+          "train_loss_40": 0.006
+        },
+        {
+          "name": "adapter_b50",
+          "seed": 1337,
+          "val_loss_init": 0.317,
+          "val_loss_20": 0.136,
+          "val_loss_40": 0.146,
+          "train_loss_40": 0.007
+        }
+      ],
+      "ties_merge": {
+        "num_adapters": 2,
+        "num_tensors": 224,
+        "normalized_weights": [
+          0.5,
+          0.5
+        ],
+        "sign_consensus": true,
+        "trim_density": 0.7,
+        "sha256": "678a4db408ee74951e0a29e528d8eb3ddb8e13cc44f130aa0cb0514553da8c8f"
+      },
+      "verified_fuse_changed_tensors": "336 / 735"
+    },
+    "dual_regime_gate": {
+      "accepted": false,
+      "reasons": [
+        "single_shot net gain -1 < required +1 (+1/-2)",
+        "verified consensus regressed (-1 < min +0, +0/-1)"
+      ],
+      "single_shot": {
+        "name": "single_shot",
+        "n": 20,
+        "base_passed": 7,
+        "cand_passed": 6,
+        "base_pct": 35.0,
+        "cand_pct": 30.0,
+        "delta_pct": -5.0,
+        "base_ci_95": [
+          18.12,
+          56.71
+        ],
+        "cand_ci_95": [
+          14.55,
+          51.9
+        ],
+        "n11": 5,
+        "n01_fixed": 1,
+        "n10_broken": 2,
+        "n00": 12,
+        "mcnemar_exact_p": 1.0
+      },
+      "verified": {
+        "name": "verified",
+        "n": 20,
+        "base_passed": 10,
+        "cand_passed": 9,
+        "base_pct": 50.0,
+        "cand_pct": 45.0,
+        "delta_pct": -5.0,
+        "base_ci_95": [
+          29.93,
+          70.07
+        ],
+        "cand_ci_95": [
+          25.82,
+          65.79
+        ],
+        "n11": 9,
+        "n01_fixed": 0,
+        "n10_broken": 1,
+        "n00": 10,
+        "mcnemar_exact_p": 1.0
+      },
+      "anchor_delta_pct": null,
+      "composite_score": -41.25
+    }
+  },
+  "honest_interpretation": "Live end-to-end validation of both CodeForge v9 and Cortheon Evolve v2: (1) CodeForge v9's C++20 compiler-feedback + warning-clean TIR loop beat both vanilla_b1 (+15.0 pts Tests+Clean, +15.0 pts Tests) and blind_retry_b2 (+10.0 pts Tests+Clean) on base Qwen2.5-7B-4bit, and delivered +20.0 pts Tests (+4/-0, zero regressions) and +15.0 pts Tests+Clean (+3/-0, zero regressions) on the Gen-1 checkpoint (pooled n=40: 17/40 -> 24/40 Passes Tests, +8/-1, exact McNemar p=0.039*). (2) Despite a 63% validation loss drop (0.317 -> 0.116), the tiny 16-task LoRA overfit slightly on held-out tasks (-1 single-shot, -1 verified); Cortheon Evolve v2's dual-regime McNemar gate caught the silent overfit immediately and rolled back automatically (composite=-41.25).",
+  "results": {
+    "gen0_vanilla_b1": [
+      {
+        "id": "EV01",
+        "title": "Inversion Count (64-bit Merge Sort)",
+        "passed": false,
+        "passed_tests": false,
+        "tests_and_clean": false,
+        "compiled": false,
+        "warnings_count": 0,
+        "wall_s": 5.13,
+        "calls": 1,
+        "detail": "sol.cpp:12:21: error: use of undeclared identifier 'mergeAndCount'\n   12 |         invCount += mergeAndCount(arr, aux, left, mid, right);\n      |                     ^~~~~~~~~~~~~\nsol.cpp:40:16: error"
+      },
+      {
+        "id": "EV02",
+        "title": "Coin Change Minimum Coins",
+        "passed": false,
+        "passed_tests": false,
+        "tests_and_clean": false,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 2.54,
+        "calls": 1,
+        "detail": "case 3 got='12' exp='10'"
+      },
+      {
+        "id": "EV03",
+        "title": "Bipartite Graph Check",
+        "passed": true,
+        "passed_tests": true,
+        "tests_and_clean": true,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 4.0,
+        "calls": 1,
+        "detail": "AC_CLEAN"
+      },
+      {
+        "id": "EV04",
+        "title": "Largest Rectangle In Histogram",
+        "passed": false,
+        "passed_tests": false,
+        "tests_and_clean": false,
+        "compiled": true,
+        "warnings_count": 2,
+        "wall_s": 3.03,
+        "calls": 1,
+        "detail": "case 4 got='2000000000' exp='3000000000'"
+      },
+      {
+        "id": "EV05",
+        "title": "Trapping Rain Water (64-bit)",
+        "passed": true,
+        "passed_tests": true,
+        "tests_and_clean": true,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 3.17,
+        "calls": 1,
+        "detail": "AC_CLEAN"
+      },
+      {
+        "id": "EV06",
+        "title": "KMP Pattern Match Count (Overlapping)",
+        "passed": true,
+        "passed_tests": true,
+        "tests_and_clean": true,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 2.46,
+        "calls": 1,
+        "detail": "AC_CLEAN"
+      },
+      {
+        "id": "EV07",
+        "title": "Sparse / Range Minimum Query (Fenwick/SegTree)",
+        "passed": false,
+        "passed_tests": false,
+        "tests_and_clean": false,
+        "compiled": false,
+        "warnings_count": 0,
+        "wall_s": 6.27,
+        "calls": 1,
+        "detail": "sol.cpp:16:5: error: use of undeclared identifier 'buildSegmentTree'\n   16 |     buildSegmentTree(a, segTree, 1, 1, N);\n      |     ^~~~~~~~~~~~~~~~\nsol.cpp:25:13: error: use of undeclared identifier "
+      },
+      {
+        "id": "EV08",
+        "title": "2D Grid Shortest Path With Obstacles",
+        "passed": false,
+        "passed_tests": false,
+        "tests_and_clean": false,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 4.4,
+        "calls": 1,
+        "detail": "case 3 got='9' exp='12'"
+      },
+      {
+        "id": "EV09",
+        "title": "Extended GCD & Modular Inverse",
+        "passed": false,
+        "passed_tests": false,
+        "tests_and_clean": false,
+        "compiled": false,
+        "warnings_count": 0,
+        "wall_s": 3.49,
+        "calls": 1,
+        "detail": "sol.cpp:14:13: error: use of undeclared identifier 'gcdExtended'\n   14 |     int g = gcdExtended(a, m, x, y);\n      |             ^~~~~~~~~~~\n1 error generated."
+      },
+      {
+        "id": "EV10",
+        "title": "Tree Diameter (Unweighted)",
+        "passed": true,
+        "passed_tests": true,
+        "tests_and_clean": true,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 3.95,
+        "calls": 1,
+        "detail": "AC_CLEAN"
+      },
+      {
+        "id": "EV11",
+        "title": "Exact Prefix-Product Except Self Mod 1e9+7 (Zero-Safe)",
+        "passed": true,
+        "passed_tests": true,
+        "tests_and_clean": true,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 3.59,
+        "calls": 1,
+        "detail": "AC_CLEAN"
+      },
+      {
+        "id": "EV12",
+        "title": "Longest Palindromic Substring Length (O(N) or O(N^2))",
+        "passed": false,
+        "passed_tests": true,
+        "tests_and_clean": false,
+        "compiled": true,
+        "warnings_count": 1,
+        "wall_s": 3.16,
+        "calls": 1,
+        "detail": "AC_DIRTY(1w)"
+      },
+      {
+        "id": "EV13",
+        "title": "Activity Selection Max Non-Overlapping Intervals",
+        "passed": false,
+        "passed_tests": false,
+        "tests_and_clean": false,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 2.45,
+        "calls": 1,
+        "detail": "case 1 got='0' exp='1'"
+      },
+      {
+        "id": "EV14",
+        "title": "Bitwise Popcount Sort With Tiebreak",
+        "passed": false,
+        "passed_tests": false,
+        "tests_and_clean": false,
+        "compiled": false,
+        "warnings_count": 0,
+        "wall_s": 2.48,
+        "calls": 1,
+        "detail": "sol.cpp:14:61: error: called object type 'int' is not a function or function pointer\n   14 |     Number(uint64_t value) : value(value), popcount(popcount(value)) {}\n      |                            "
+      },
+      {
+        "id": "EV15",
+        "title": "Strongly Connected Components Count (Tarjan/Kosaraju)",
+        "passed": false,
+        "passed_tests": false,
+        "tests_and_clean": false,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 5.02,
+        "calls": 1,
+        "detail": "case 3 got='1' exp='4'"
+      },
+      {
+        "id": "EV16",
+        "title": "Exact 2D Convex Hull Perimeter (or Area * 2)",
+        "passed": false,
+        "passed_tests": false,
+        "tests_and_clean": false,
+        "compiled": false,
+        "warnings_count": 0,
+        "wall_s": 5.86,
+        "calls": 1,
+        "detail": "In file included from sol.cpp:1:\nIn file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/iostream:45:\nIn file included f"
+      },
+      {
+        "id": "EV17",
+        "title": "Longest Common Subsequence Length",
+        "passed": true,
+        "passed_tests": true,
+        "tests_and_clean": true,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 3.16,
+        "calls": 1,
+        "detail": "AC_CLEAN"
+      },
+      {
+        "id": "EV18",
+        "title": "Minimum Window Substring Length",
+        "passed": false,
+        "passed_tests": true,
+        "tests_and_clean": false,
+        "compiled": true,
+        "warnings_count": 1,
+        "wall_s": 3.61,
+        "calls": 1,
+        "detail": "AC_DIRTY(1w)"
+      },
+      {
+        "id": "EV19",
+        "title": "Matrix Chain Multiplication Minimum Scalar Ops",
+        "passed": true,
+        "passed_tests": true,
+        "tests_and_clean": true,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 3.49,
+        "calls": 1,
+        "detail": "AC_CLEAN"
+      },
+      {
+        "id": "EV20",
+        "title": "Josephus Survivor (Iterative O(N))",
+        "passed": false,
+        "passed_tests": false,
+        "tests_and_clean": false,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 2.31,
+        "calls": 1,
+        "detail": "case 3 got='6' exp='7'"
+      }
+    ],
+    "gen0_blind_retry_b2": [
+      {
+        "id": "EV01",
+        "title": "Inversion Count (64-bit Merge Sort)",
+        "passed": false,
+        "passed_tests": false,
+        "tests_and_clean": false,
+        "compiled": false,
+        "warnings_count": 0,
+        "wall_s": 9.78,
+        "calls": 2,
+        "detail": "sol.cpp:12:21: error: use of undeclared identifier 'mergeAndCount'\n   12 |         invCount += mergeAndCount(arr, aux, left, mid, right);\n      |                     ^~~~~~~~~~~~~\nsol.cpp:40:16: error"
+      },
+      {
+        "id": "EV02",
+        "title": "Coin Change Minimum Coins",
+        "passed": false,
+        "passed_tests": false,
+        "tests_and_clean": false,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 5.77,
+        "calls": 2,
+        "detail": "case 3 got='12' exp='10'"
+      },
+      {
+        "id": "EV03",
+        "title": "Bipartite Graph Check",
+        "passed": true,
+        "passed_tests": true,
+        "tests_and_clean": true,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 8.67,
+        "calls": 2,
+        "detail": "AC_CLEAN"
+      },
+      {
+        "id": "EV04",
+        "title": "Largest Rectangle In Histogram",
+        "passed": false,
+        "passed_tests": false,
+        "tests_and_clean": false,
+        "compiled": true,
+        "warnings_count": 2,
+        "wall_s": 7.11,
+        "calls": 2,
+        "detail": "case 4 got='2000000000' exp='3000000000'"
+      },
+      {
+        "id": "EV05",
+        "title": "Trapping Rain Water (64-bit)",
+        "passed": true,
+        "passed_tests": true,
+        "tests_and_clean": true,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 7.11,
+        "calls": 2,
+        "detail": "AC_CLEAN"
+      },
+      {
+        "id": "EV06",
+        "title": "KMP Pattern Match Count (Overlapping)",
+        "passed": true,
+        "passed_tests": true,
+        "tests_and_clean": true,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 5.01,
+        "calls": 2,
+        "detail": "AC_CLEAN"
+      },
+      {
+        "id": "EV07",
+        "title": "Sparse / Range Minimum Query (Fenwick/SegTree)",
+        "passed": false,
+        "passed_tests": false,
+        "tests_and_clean": false,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 9.62,
+        "calls": 2,
+        "detail": "case 1 rc=-6: =================================================================\n==37119==ERROR: AddressSanitizer: heap-buffer-overflow on address 0x602000000980 at pc 0x00010244cfbc bp 0x00016d9"
+      },
+      {
+        "id": "EV08",
+        "title": "2D Grid Shortest Path With Obstacles",
+        "passed": false,
+        "passed_tests": false,
+        "tests_and_clean": false,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 10.23,
+        "calls": 2,
+        "detail": "case 3 got='9' exp='12'"
+      },
+      {
+        "id": "EV09",
+        "title": "Extended GCD & Modular Inverse",
+        "passed": false,
+        "passed_tests": false,
+        "tests_and_clean": false,
+        "compiled": false,
+        "warnings_count": 0,
+        "wall_s": 6.09,
+        "calls": 2,
+        "detail": "sol.cpp:14:13: error: use of undeclared identifier 'gcdExtended'\n   14 |     int g = gcdExtended(a, m, x, y);\n      |             ^~~~~~~~~~~\n1 error generated."
+      },
+      {
+        "id": "EV10",
+        "title": "Tree Diameter (Unweighted)",
+        "passed": true,
+        "passed_tests": true,
+        "tests_and_clean": true,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 11.08,
+        "calls": 2,
+        "detail": "AC_CLEAN"
+      },
+      {
+        "id": "EV11",
+        "title": "Exact Prefix-Product Except Self Mod 1e9+7 (Zero-Safe)",
+        "passed": true,
+        "passed_tests": true,
+        "tests_and_clean": true,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 7.5,
+        "calls": 2,
+        "detail": "AC_CLEAN"
+      },
+      {
+        "id": "EV12",
+        "title": "Longest Palindromic Substring Length (O(N) or O(N^2))",
+        "passed": false,
+        "passed_tests": true,
+        "tests_and_clean": false,
+        "compiled": true,
+        "warnings_count": 1,
+        "wall_s": 6.72,
+        "calls": 2,
+        "detail": "AC_DIRTY(1w)"
+      },
+      {
+        "id": "EV13",
+        "title": "Activity Selection Max Non-Overlapping Intervals",
+        "passed": false,
+        "passed_tests": false,
+        "tests_and_clean": false,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 4.89,
+        "calls": 2,
+        "detail": "case 1 got='0' exp='1'"
+      },
+      {
+        "id": "EV14",
+        "title": "Bitwise Popcount Sort With Tiebreak",
+        "passed": true,
+        "passed_tests": true,
+        "tests_and_clean": true,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 6.18,
+        "calls": 2,
+        "detail": "AC_CLEAN"
+      },
+      {
+        "id": "EV15",
+        "title": "Strongly Connected Components Count (Tarjan/Kosaraju)",
+        "passed": false,
+        "passed_tests": false,
+        "tests_and_clean": false,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 10.42,
+        "calls": 2,
+        "detail": "case 3 got='1' exp='4'"
+      },
+      {
+        "id": "EV16",
+        "title": "Exact 2D Convex Hull Perimeter (or Area * 2)",
+        "passed": false,
+        "passed_tests": false,
+        "tests_and_clean": false,
+        "compiled": false,
+        "warnings_count": 0,
+        "wall_s": 10.34,
+        "calls": 2,
+        "detail": "In file included from sol.cpp:1:\nIn file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/iostream:45:\nIn file included f"
+      },
+      {
+        "id": "EV17",
+        "title": "Longest Common Subsequence Length",
+        "passed": true,
+        "passed_tests": true,
+        "tests_and_clean": true,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 6.67,
+        "calls": 2,
+        "detail": "AC_CLEAN"
+      },
+      {
+        "id": "EV18",
+        "title": "Minimum Window Substring Length",
+        "passed": false,
+        "passed_tests": true,
+        "tests_and_clean": false,
+        "compiled": true,
+        "warnings_count": 1,
+        "wall_s": 7.65,
+        "calls": 2,
+        "detail": "AC_DIRTY(1w)"
+      },
+      {
+        "id": "EV19",
+        "title": "Matrix Chain Multiplication Minimum Scalar Ops",
+        "passed": true,
+        "passed_tests": true,
+        "tests_and_clean": true,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 7.41,
+        "calls": 2,
+        "detail": "AC_CLEAN"
+      },
+      {
+        "id": "EV20",
+        "title": "Josephus Survivor (Iterative O(N))",
+        "passed": false,
+        "passed_tests": false,
+        "tests_and_clean": false,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 5.08,
+        "calls": 2,
+        "detail": "case 3 got='6' exp='7'"
+      }
+    ],
+    "gen0_codeforge_v9": [
+      {
+        "id": "EV01",
+        "title": "Inversion Count (64-bit Merge Sort)",
+        "passed": true,
+        "passed_tests": true,
+        "tests_and_clean": true,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 17.4,
+        "calls": 4,
+        "detail": "AC_CLEAN"
+      },
+      {
+        "id": "EV02",
+        "title": "Coin Change Minimum Coins",
+        "passed": false,
+        "passed_tests": false,
+        "tests_and_clean": false,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 13.94,
+        "calls": 4,
+        "detail": "case 3 got='12' exp='10'"
+      },
+      {
+        "id": "EV03",
+        "title": "Bipartite Graph Check",
+        "passed": true,
+        "passed_tests": true,
+        "tests_and_clean": true,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 8.58,
+        "calls": 2,
+        "detail": "AC_CLEAN"
+      },
+      {
+        "id": "EV04",
+        "title": "Largest Rectangle In Histogram",
+        "passed": false,
+        "passed_tests": false,
+        "tests_and_clean": false,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 13.51,
+        "calls": 4,
+        "detail": "case 4 got='2000000000' exp='3000000000'"
+      },
+      {
+        "id": "EV05",
+        "title": "Trapping Rain Water (64-bit)",
+        "passed": true,
+        "passed_tests": true,
+        "tests_and_clean": true,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 7.14,
+        "calls": 2,
+        "detail": "AC_CLEAN"
+      },
+      {
+        "id": "EV06",
+        "title": "KMP Pattern Match Count (Overlapping)",
+        "passed": true,
+        "passed_tests": true,
+        "tests_and_clean": true,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 4.38,
+        "calls": 2,
+        "detail": "AC_CLEAN"
+      },
+      {
+        "id": "EV07",
+        "title": "Sparse / Range Minimum Query (Fenwick/SegTree)",
+        "passed": true,
+        "passed_tests": true,
+        "tests_and_clean": true,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 6.3,
+        "calls": 2,
+        "detail": "AC_CLEAN"
+      },
+      {
+        "id": "EV08",
+        "title": "2D Grid Shortest Path With Obstacles",
+        "passed": false,
+        "passed_tests": false,
+        "tests_and_clean": false,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 14.51,
+        "calls": 3,
+        "detail": "case 3 got='9' exp='12'"
+      },
+      {
+        "id": "EV09",
+        "title": "Extended GCD & Modular Inverse",
+        "passed": true,
+        "passed_tests": true,
+        "tests_and_clean": true,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 14.95,
+        "calls": 4,
+        "detail": "AC_CLEAN"
+      },
+      {
+        "id": "EV10",
+        "title": "Tree Diameter (Unweighted)",
+        "passed": true,
+        "passed_tests": true,
+        "tests_and_clean": true,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 12.41,
+        "calls": 3,
+        "detail": "AC_CLEAN"
+      },
+      {
+        "id": "EV11",
+        "title": "Exact Prefix-Product Except Self Mod 1e9+7 (Zero-Safe)",
+        "passed": true,
+        "passed_tests": true,
+        "tests_and_clean": true,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 21.03,
+        "calls": 5,
+        "detail": "AC_CLEAN"
+      },
+      {
+        "id": "EV12",
+        "title": "Longest Palindromic Substring Length (O(N) or O(N^2))",
+        "passed": false,
+        "passed_tests": true,
+        "tests_and_clean": false,
+        "compiled": true,
+        "warnings_count": 1,
+        "wall_s": 17.84,
+        "calls": 5,
+        "detail": "AC_DIRTY(1w)"
+      },
+      {
+        "id": "EV13",
+        "title": "Activity Selection Max Non-Overlapping Intervals",
+        "passed": false,
+        "passed_tests": false,
+        "tests_and_clean": false,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 20.69,
+        "calls": 6,
+        "detail": "case 1 got='0' exp='1'"
+      },
+      {
+        "id": "EV14",
+        "title": "Bitwise Popcount Sort With Tiebreak",
+        "passed": true,
+        "passed_tests": true,
+        "tests_and_clean": true,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 13.65,
+        "calls": 4,
+        "detail": "AC_CLEAN"
+      },
+      {
+        "id": "EV15",
+        "title": "Strongly Connected Components Count (Tarjan/Kosaraju)",
+        "passed": false,
+        "passed_tests": false,
+        "tests_and_clean": false,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 34.58,
+        "calls": 6,
+        "detail": "case 1 got='2' exp='1'"
+      },
+      {
+        "id": "EV16",
+        "title": "Exact 2D Convex Hull Perimeter (or Area * 2)",
+        "passed": false,
+        "passed_tests": false,
+        "tests_and_clean": false,
+        "compiled": false,
+        "warnings_count": 0,
+        "wall_s": 23.13,
+        "calls": 4,
+        "detail": "In file included from sol.cpp:1:\nIn file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/iostream:45:\nIn file included f"
+      },
+      {
+        "id": "EV17",
+        "title": "Longest Common Subsequence Length",
+        "passed": true,
+        "passed_tests": true,
+        "tests_and_clean": true,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 5.91,
+        "calls": 2,
+        "detail": "AC_CLEAN"
+      },
+      {
+        "id": "EV18",
+        "title": "Minimum Window Substring Length",
+        "passed": false,
+        "passed_tests": true,
+        "tests_and_clean": false,
+        "compiled": true,
+        "warnings_count": 1,
+        "wall_s": 24.39,
+        "calls": 5,
+        "detail": "AC_DIRTY(1w)"
+      },
+      {
+        "id": "EV19",
+        "title": "Matrix Chain Multiplication Minimum Scalar Ops",
+        "passed": false,
+        "passed_tests": false,
+        "tests_and_clean": false,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 22.85,
+        "calls": 6,
+        "detail": "case 2 got='39000' exp='26000'"
+      },
+      {
+        "id": "EV20",
+        "title": "Josephus Survivor (Iterative O(N))",
+        "passed": false,
+        "passed_tests": false,
+        "tests_and_clean": false,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 34.16,
+        "calls": 3,
+        "detail": "case 3 got='6' exp='7'"
+      }
+    ],
+    "gen1_vanilla_b1": [
+      {
+        "id": "EV01",
+        "title": "Inversion Count (64-bit Merge Sort)",
+        "passed": false,
+        "passed_tests": false,
+        "tests_and_clean": false,
+        "compiled": false,
+        "warnings_count": 0,
+        "wall_s": 5.24,
+        "calls": 1,
+        "detail": "sol.cpp:23:21: error: use of undeclared identifier 'mergeAndCount'\n   23 |         invCount += mergeAndCount(nums, left, mid, right);\n      |                     ^~~~~~~~~~~~~\nsol.cpp:47:17: error: ca"
+      },
+      {
+        "id": "EV02",
+        "title": "Coin Change Minimum Coins",
+        "passed": false,
+        "passed_tests": false,
+        "tests_and_clean": false,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 2.52,
+        "calls": 1,
+        "detail": "case 3 got='12' exp='10'"
+      },
+      {
+        "id": "EV03",
+        "title": "Bipartite Graph Check",
+        "passed": true,
+        "passed_tests": true,
+        "tests_and_clean": true,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 3.93,
+        "calls": 1,
+        "detail": "AC_CLEAN"
+      },
+      {
+        "id": "EV04",
+        "title": "Largest Rectangle In Histogram",
+        "passed": false,
+        "passed_tests": false,
+        "tests_and_clean": false,
+        "compiled": false,
+        "warnings_count": 1,
+        "wall_s": 2.35,
+        "calls": 1,
+        "detail": "sol.cpp:8:13: error: no matching member function for call to 'push_back'\n    8 |     heights.push_back(0); // Sentinel value to process all bars\n      |     ~~~~~~~~^~~~~~~~~\n/Applications/Xcode.app/C"
+      },
+      {
+        "id": "EV05",
+        "title": "Trapping Rain Water (64-bit)",
+        "passed": true,
+        "passed_tests": true,
+        "tests_and_clean": true,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 3.3,
+        "calls": 1,
+        "detail": "AC_CLEAN"
+      },
+      {
+        "id": "EV06",
+        "title": "KMP Pattern Match Count (Overlapping)",
+        "passed": true,
+        "passed_tests": true,
+        "tests_and_clean": true,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 2.38,
+        "calls": 1,
+        "detail": "AC_CLEAN"
+      },
+      {
+        "id": "EV07",
+        "title": "Sparse / Range Minimum Query (Fenwick/SegTree)",
+        "passed": true,
+        "passed_tests": true,
+        "tests_and_clean": true,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 2.53,
+        "calls": 1,
+        "detail": "AC_CLEAN"
+      },
+      {
+        "id": "EV08",
+        "title": "2D Grid Shortest Path With Obstacles",
+        "passed": false,
+        "passed_tests": false,
+        "tests_and_clean": false,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 4.45,
+        "calls": 1,
+        "detail": "case 3 got='9' exp='12'"
+      },
+      {
+        "id": "EV09",
+        "title": "Extended GCD & Modular Inverse",
+        "passed": false,
+        "passed_tests": false,
+        "tests_and_clean": false,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 2.73,
+        "calls": 1,
+        "detail": "case 1 got='500000004\\n2753\\n3' exp='500000004\\n2753\\n-1'"
+      },
+      {
+        "id": "EV10",
+        "title": "Tree Diameter (Unweighted)",
+        "passed": true,
+        "passed_tests": true,
+        "tests_and_clean": true,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 4.1,
+        "calls": 1,
+        "detail": "AC_CLEAN"
+      },
+      {
+        "id": "EV11",
+        "title": "Exact Prefix-Product Except Self Mod 1e9+7 (Zero-Safe)",
+        "passed": false,
+        "passed_tests": false,
+        "tests_and_clean": false,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 3.32,
+        "calls": 1,
+        "detail": "case 2 got='218414080 218414080' exp='1000000000 1000000000'"
+      },
+      {
+        "id": "EV12",
+        "title": "Longest Palindromic Substring Length (O(N) or O(N^2))",
+        "passed": false,
+        "passed_tests": true,
+        "tests_and_clean": false,
+        "compiled": true,
+        "warnings_count": 1,
+        "wall_s": 3.05,
+        "calls": 1,
+        "detail": "AC_DIRTY(1w)"
+      },
+      {
+        "id": "EV13",
+        "title": "Activity Selection Max Non-Overlapping Intervals",
+        "passed": false,
+        "passed_tests": false,
+        "tests_and_clean": false,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 3.25,
+        "calls": 1,
+        "detail": "case 1 got='0' exp='1'"
+      },
+      {
+        "id": "EV14",
+        "title": "Bitwise Popcount Sort With Tiebreak",
+        "passed": false,
+        "passed_tests": false,
+        "tests_and_clean": false,
+        "compiled": false,
+        "warnings_count": 0,
+        "wall_s": 2.01,
+        "calls": 1,
+        "detail": "In file included from sol.cpp:1:\nIn file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/iostream:45:\nIn file included f"
+      },
+      {
+        "id": "EV15",
+        "title": "Strongly Connected Components Count (Tarjan/Kosaraju)",
+        "passed": false,
+        "passed_tests": false,
+        "tests_and_clean": false,
+        "compiled": true,
+        "warnings_count": 1,
+        "wall_s": 5.89,
+        "calls": 1,
+        "detail": "case 1 rc=-6: /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__vector/vector.h:415:12: runtime error: addition of unsigned offs"
+      },
+      {
+        "id": "EV16",
+        "title": "Exact 2D Convex Hull Perimeter (or Area * 2)",
+        "passed": false,
+        "passed_tests": false,
+        "tests_and_clean": false,
+        "compiled": false,
+        "warnings_count": 0,
+        "wall_s": 5.14,
+        "calls": 1,
+        "detail": "sol.cpp:39:86: error: invalid operands to binary expression ('value_type' (aka 'Point') and 'value_type')\n   39 |         while (lowerHull.size() >= 2 && crossProduct(lowerHull[lowerHull.size() - 2] -"
+      },
+      {
+        "id": "EV17",
+        "title": "Longest Common Subsequence Length",
+        "passed": true,
+        "passed_tests": true,
+        "tests_and_clean": true,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 2.88,
+        "calls": 1,
+        "detail": "AC_CLEAN"
+      },
+      {
+        "id": "EV18",
+        "title": "Minimum Window Substring Length",
+        "passed": false,
+        "passed_tests": true,
+        "tests_and_clean": false,
+        "compiled": true,
+        "warnings_count": 1,
+        "wall_s": 3.66,
+        "calls": 1,
+        "detail": "AC_DIRTY(1w)"
+      },
+      {
+        "id": "EV19",
+        "title": "Matrix Chain Multiplication Minimum Scalar Ops",
+        "passed": false,
+        "passed_tests": false,
+        "tests_and_clean": false,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 2.93,
+        "calls": 1,
+        "detail": "case 1 got='-9223372036854769809' exp='6000'"
+      },
+      {
+        "id": "EV20",
+        "title": "Josephus Survivor (Iterative O(N))",
+        "passed": false,
+        "passed_tests": false,
+        "tests_and_clean": false,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 2.17,
+        "calls": 1,
+        "detail": "case 3 got='6' exp='7'"
+      }
+    ],
+    "gen1_codeforge_v9": [
+      {
+        "id": "EV01",
+        "title": "Inversion Count (64-bit Merge Sort)",
+        "passed": true,
+        "passed_tests": true,
+        "tests_and_clean": true,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 14.27,
+        "calls": 4,
+        "detail": "AC_CLEAN"
+      },
+      {
+        "id": "EV02",
+        "title": "Coin Change Minimum Coins",
+        "passed": false,
+        "passed_tests": false,
+        "tests_and_clean": false,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 10.0,
+        "calls": 4,
+        "detail": "case 3 got='12' exp='10'"
+      },
+      {
+        "id": "EV03",
+        "title": "Bipartite Graph Check",
+        "passed": true,
+        "passed_tests": true,
+        "tests_and_clean": true,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 7.67,
+        "calls": 2,
+        "detail": "AC_CLEAN"
+      },
+      {
+        "id": "EV04",
+        "title": "Largest Rectangle In Histogram",
+        "passed": false,
+        "passed_tests": false,
+        "tests_and_clean": false,
+        "compiled": false,
+        "warnings_count": 1,
+        "wall_s": 9.56,
+        "calls": 4,
+        "detail": "sol.cpp:8:13: error: no matching member function for call to 'push_back'\n    8 |     heights.push_back(0); // Sentinel value to process all bars\n      |     ~~~~~~~~^~~~~~~~~\n/Applications/Xcode.app/C"
+      },
+      {
+        "id": "EV05",
+        "title": "Trapping Rain Water (64-bit)",
+        "passed": true,
+        "passed_tests": true,
+        "tests_and_clean": true,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 6.75,
+        "calls": 2,
+        "detail": "AC_CLEAN"
+      },
+      {
+        "id": "EV06",
+        "title": "KMP Pattern Match Count (Overlapping)",
+        "passed": true,
+        "passed_tests": true,
+        "tests_and_clean": true,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 4.05,
+        "calls": 2,
+        "detail": "AC_CLEAN"
+      },
+      {
+        "id": "EV07",
+        "title": "Sparse / Range Minimum Query (Fenwick/SegTree)",
+        "passed": true,
+        "passed_tests": true,
+        "tests_and_clean": true,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 5.73,
+        "calls": 2,
+        "detail": "AC_CLEAN"
+      },
+      {
+        "id": "EV08",
+        "title": "2D Grid Shortest Path With Obstacles",
+        "passed": false,
+        "passed_tests": false,
+        "tests_and_clean": false,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 19.54,
+        "calls": 4,
+        "detail": "case 3 got='9' exp='12'"
+      },
+      {
+        "id": "EV09",
+        "title": "Extended GCD & Modular Inverse",
+        "passed": true,
+        "passed_tests": true,
+        "tests_and_clean": true,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 6.51,
+        "calls": 3,
+        "detail": "AC_CLEAN"
+      },
+      {
+        "id": "EV10",
+        "title": "Tree Diameter (Unweighted)",
+        "passed": true,
+        "passed_tests": true,
+        "tests_and_clean": true,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 9.88,
+        "calls": 3,
+        "detail": "AC_CLEAN"
+      },
+      {
+        "id": "EV11",
+        "title": "Exact Prefix-Product Except Self Mod 1e9+7 (Zero-Safe)",
+        "passed": false,
+        "passed_tests": false,
+        "tests_and_clean": false,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 20.27,
+        "calls": 5,
+        "detail": "case 1 rc=-6: AddressSanitizer:DEADLYSIGNAL\n=================================================================\n==43997==ERROR: AddressSanitizer: BUS on unknown address (pc 0x000104d4cd9c bp 0x000"
+      },
+      {
+        "id": "EV12",
+        "title": "Longest Palindromic Substring Length (O(N) or O(N^2))",
+        "passed": false,
+        "passed_tests": true,
+        "tests_and_clean": false,
+        "compiled": true,
+        "warnings_count": 1,
+        "wall_s": 16.88,
+        "calls": 6,
+        "detail": "AC_DIRTY(1w)"
+      },
+      {
+        "id": "EV13",
+        "title": "Activity Selection Max Non-Overlapping Intervals",
+        "passed": false,
+        "passed_tests": false,
+        "tests_and_clean": false,
+        "compiled": false,
+        "warnings_count": 0,
+        "wall_s": 9.57,
+        "calls": 4,
+        "detail": "In file included from sol.cpp:1:\nIn file included from /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/iostream:45:\nIn file included f"
+      },
+      {
+        "id": "EV14",
+        "title": "Bitwise Popcount Sort With Tiebreak",
+        "passed": true,
+        "passed_tests": true,
+        "tests_and_clean": true,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 10.53,
+        "calls": 4,
+        "detail": "AC_CLEAN"
+      },
+      {
+        "id": "EV15",
+        "title": "Strongly Connected Components Count (Tarjan/Kosaraju)",
+        "passed": false,
+        "passed_tests": true,
+        "tests_and_clean": false,
+        "compiled": true,
+        "warnings_count": 1,
+        "wall_s": 28.84,
+        "calls": 6,
+        "detail": "AC_DIRTY(1w)"
+      },
+      {
+        "id": "EV16",
+        "title": "Exact 2D Convex Hull Perimeter (or Area * 2)",
+        "passed": false,
+        "passed_tests": false,
+        "tests_and_clean": false,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 25.11,
+        "calls": 5,
+        "detail": "case 1 rc=-6: =================================================================\n==44333==ERROR: AddressSanitizer: container-overflow on address 0x603000000fb4 at pc 0x00010235cc18 bp 0x00016daa2"
+      },
+      {
+        "id": "EV17",
+        "title": "Longest Common Subsequence Length",
+        "passed": true,
+        "passed_tests": true,
+        "tests_and_clean": true,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 5.82,
+        "calls": 2,
+        "detail": "AC_CLEAN"
+      },
+      {
+        "id": "EV18",
+        "title": "Minimum Window Substring Length",
+        "passed": false,
+        "passed_tests": true,
+        "tests_and_clean": false,
+        "compiled": true,
+        "warnings_count": 1,
+        "wall_s": 12.99,
+        "calls": 4,
+        "detail": "AC_DIRTY(1w)"
+      },
+      {
+        "id": "EV19",
+        "title": "Matrix Chain Multiplication Minimum Scalar Ops",
+        "passed": false,
+        "passed_tests": false,
+        "tests_and_clean": false,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 11.44,
+        "calls": 5,
+        "detail": "case 2 got='12000' exp='26000'"
+      },
+      {
+        "id": "EV20",
+        "title": "Josephus Survivor (Iterative O(N))",
+        "passed": false,
+        "passed_tests": false,
+        "tests_and_clean": false,
+        "compiled": true,
+        "warnings_count": 0,
+        "wall_s": 4.1,
+        "calls": 2,
+        "detail": "case 3 got='6' exp='7'"
+      }
+    ]
+  }
+}

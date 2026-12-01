@@ -33,6 +33,9 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import shutil
+import subprocess
+import sys
 from collections import Counter
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
@@ -886,3 +889,446 @@ def format_gate_decision(decision: GateDecision) -> str:
     for r in decision.reasons:
         lines.append(f"  reason      : {r}")
     return "\n".join(lines)
+
+
+# ======================================================================
+# Cortheon Evolve v2 — Multi-Turn Repair-Trajectory Curriculum & Safe MLX Fuse
+# ======================================================================
+
+REPAIR_STAGE_WEIGHTS: dict[str, float] = {
+    "counterexample_repair": 3.5,
+    "disagreement_rescue": 3.0,
+    "compiler_tir_repair": 2.5,
+    "compiler_clean_repair": 2.5,
+    "w1_tir_repair": 2.0,
+    "fast_distill": 1.0,
+}
+
+_FENCE_TAG_BY_LANG: dict[str, str] = {
+    "python": "python",
+    "c": "c",
+    "cpp": "cpp",
+    "fortran": "fortran",
+    "rust": "rust",
+    "go": "go",
+}
+
+
+@dataclass
+class RepairTrajectory:
+    """One verified multi-turn `(draft -> compiler/sandbox/counterexample feedback -> verified fix)` trajectory."""
+
+    task_id: str
+    stage: str
+    language: str
+    problem: str
+    initial_code: str
+    feedback: str
+    repaired_code: str
+    initial_passed: bool = False
+    repaired_passed: bool = True
+    initial_clean: bool = False
+    repaired_clean: bool = True
+    weight: float = 0.0
+
+    def to_multiturn_messages(self) -> dict[str, Any]:
+        """Serialize as an `mlx-lm --mask-prompt` / TRL chat-messages training example."""
+        lang = (self.language or "python").lower()
+        fence = _FENCE_TAG_BY_LANG.get(lang, lang)
+        sys_msg = (
+            f"You are a precision {lang.upper()} systems engineer running inside a compiler- and "
+            "sandbox-verified runtime. Fix compiler errors, sanitizer bugs, failing tests, and warnings cleanly."
+        )
+        prob_clean = scrub_pii(self.problem.strip())
+        init_clean = scrub_pii(self.initial_code.strip())
+        fb_clean = scrub_pii(self.feedback.strip())
+        rep_clean = scrub_pii(self.repaired_code.strip())
+        if init_clean and fb_clean and init_clean != rep_clean:
+            messages = [
+                {"role": "system", "content": sys_msg},
+                {"role": "user", "content": f"PROBLEM:\n{prob_clean}"},
+                {"role": "assistant", "content": f"```{fence}\n{init_clean}\n```"},
+                {
+                    "role": "user",
+                    "content": (
+                        f"EXECUTION & COMPILER FEEDBACK:\n{fb_clean}\n\n"
+                        f"Fix every error, test failure, and warning cleanly. Output ONLY one complete fenced ```{fence}``` block."
+                    ),
+                },
+                {"role": "assistant", "content": f"```{fence}\n{rep_clean}\n```"},
+            ]
+        else:
+            messages = [
+                {"role": "system", "content": sys_msg},
+                {"role": "user", "content": f"PROBLEM:\n{prob_clean}"},
+                {"role": "assistant", "content": f"```{fence}\n{rep_clean}\n```"},
+            ]
+        return {
+            "messages": messages,
+            "metadata": {
+                "task_id": scrub_pii(self.task_id),
+                "stage": self.stage,
+                "language": lang,
+                "weight": round(float(self.weight), 3),
+                "repaired_clean": bool(self.repaired_clean),
+                "multiturn": len(messages) == 5,
+            },
+        }
+
+
+@dataclass
+class RepairCurriculumSummary:
+    total_input: int
+    kept_unique: int
+    dropped_unverified: int
+    dropped_leakage: int
+    dropped_dirty: int
+    deduplicated: int
+    multiturn_count: int
+    train_unique: int
+    train_weighted_rows: int
+    valid_rows: int
+    total_weight: float
+    by_stage: dict[str, int]
+    by_language: dict[str, int]
+    train_path: Optional[str] = None
+    valid_path: Optional[str] = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+def load_task_ids_from_eval_json(path: Path) -> set[str]:
+    """Extract all task IDs from a benchmark dataset or eval JSON for zero-leakage exclusion."""
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    ids: set[str] = set()
+    if isinstance(raw, list):
+        for row in raw:
+            if isinstance(row, dict):
+                tid = row.get("id") or row.get("pid") or row.get("task_id")
+                if tid:
+                    ids.add(str(tid))
+        return ids
+    if isinstance(raw, dict):
+        res = raw.get("results")
+        if isinstance(res, list):
+            for row in res:
+                if isinstance(row, dict):
+                    tid = row.get("id") or row.get("pid") or row.get("task_id")
+                    if tid:
+                        ids.add(str(tid))
+        elif isinstance(res, dict):
+            for rows in res.values():
+                if isinstance(rows, list):
+                    for row in rows:
+                        if isinstance(row, dict):
+                            tid = row.get("id") or row.get("pid") or row.get("task_id")
+                            if tid:
+                                ids.add(str(tid))
+    return ids
+
+
+def load_repair_trajectories(path: Path) -> list[RepairTrajectory]:
+    """Load `RepairTrajectory` rows from a JSONL or JSON file (accepts trace dumps too)."""
+    text = path.read_text(encoding="utf-8").strip()
+    if not text:
+        return []
+    raw_items: list[dict[str, Any]] = []
+    if path.suffix.lower() == ".jsonl" or ("\n" in text and text.lstrip().startswith("{") and not text.rstrip().endswith("]")):
+        for ln in text.splitlines():
+            ln_s = ln.strip()
+            if not ln_s:
+                continue
+            obj = json.loads(ln_s)
+            if isinstance(obj, dict):
+                if isinstance(obj.get("repair_trajectories"), list):
+                    tid = str(obj.get("task_id") or obj.get("pid") or obj.get("id") or "")
+                    for sub in obj["repair_trajectories"]:
+                        if isinstance(sub, dict):
+                            merged = dict(sub)
+                            merged.setdefault("task_id", tid)
+                            raw_items.append(merged)
+                else:
+                    raw_items.append(obj)
+    else:
+        parsed = json.loads(text)
+        if isinstance(parsed, list):
+            raw_items.extend(x for x in parsed if isinstance(x, dict))
+        elif isinstance(parsed, dict):
+            for key in ("trajectories", "repair_trajectories", "items"):
+                if isinstance(parsed.get(key), list):
+                    raw_items.extend(x for x in parsed[key] if isinstance(x, dict))
+    out: list[RepairTrajectory] = []
+    for item in raw_items:
+        rep_code = str(item.get("repaired_code") or "")
+        if not rep_code.strip():
+            continue
+        stage = str(item.get("stage") or "w1_tir_repair")
+        out.append(
+            RepairTrajectory(
+                task_id=str(item.get("task_id") or item.get("pid") or item.get("id") or ""),
+                stage=stage,
+                language=str(item.get("language") or "python").lower(),
+                problem=str(item.get("problem") or ""),
+                initial_code=str(item.get("initial_code") or ""),
+                feedback=str(item.get("feedback") or ""),
+                repaired_code=rep_code,
+                initial_passed=bool(item.get("initial_passed", False)),
+                repaired_passed=bool(item.get("repaired_passed", True)),
+                initial_clean=bool(item.get("initial_clean", False)),
+                repaired_clean=bool(item.get("repaired_clean", True)),
+                weight=float(item.get("weight") or REPAIR_STAGE_WEIGHTS.get(stage, 1.5)),
+            )
+        )
+    return out
+
+
+def build_repair_trajectory_curriculum(
+    trajectories: Sequence[RepairTrajectory],
+    *,
+    exclude_ids: Optional[set[str]] = None,
+    clean_only: bool = False,
+) -> tuple[list[RepairTrajectory], RepairCurriculumSummary]:
+    """Filter, zero-leakage guard, deduplicate, and tier-weight multi-turn repair trajectories."""
+    excl = set(exclude_ids or ())
+    kept: list[RepairTrajectory] = []
+    seen_hashes: set[str] = set()
+    dropped_unverified = 0
+    dropped_leakage = 0
+    dropped_dirty = 0
+    deduped = 0
+    by_stage: dict[str, int] = {}
+    by_lang: dict[str, int] = {}
+
+    for t in trajectories:
+        if t.task_id and t.task_id in excl:
+            dropped_leakage += 1
+            continue
+        if not t.repaired_passed or not t.repaired_code.strip():
+            dropped_unverified += 1
+            continue
+        if clean_only and not t.repaired_clean:
+            dropped_dirty += 1
+            continue
+        w = float(t.weight) if t.weight > 0 else float(REPAIR_STAGE_WEIGHTS.get(t.stage, 1.5))
+        if w <= 0:
+            dropped_unverified += 1
+            continue
+        key = hashlib.sha256(
+            f"{t.language}|{t.initial_code.strip()}|{t.repaired_code.strip()}".encode("utf-8")
+        ).hexdigest()
+        if key in seen_hashes:
+            deduped += 1
+            continue
+        seen_hashes.add(key)
+        clean_t = RepairTrajectory(
+            task_id=scrub_pii(t.task_id),
+            stage=t.stage,
+            language=(t.language or "python").lower(),
+            problem=scrub_pii(t.problem),
+            initial_code=scrub_pii(t.initial_code),
+            feedback=scrub_pii(t.feedback),
+            repaired_code=scrub_pii(t.repaired_code),
+            initial_passed=t.initial_passed,
+            repaired_passed=True,
+            initial_clean=t.initial_clean,
+            repaired_clean=t.repaired_clean,
+            weight=w,
+        )
+        kept.append(clean_t)
+        by_stage[clean_t.stage] = by_stage.get(clean_t.stage, 0) + 1
+        by_lang[clean_t.language] = by_lang.get(clean_t.language, 0) + 1
+
+    kept.sort(key=lambda x: (-x.weight, x.task_id, x.stage))
+    multiturn = sum(1 for x in kept if x.initial_code.strip() and x.feedback.strip() and x.initial_code.strip() != x.repaired_code.strip())
+    summary = RepairCurriculumSummary(
+        total_input=len(trajectories),
+        kept_unique=len(kept),
+        dropped_unverified=dropped_unverified,
+        dropped_leakage=dropped_leakage,
+        dropped_dirty=dropped_dirty,
+        deduplicated=deduped,
+        multiturn_count=multiturn,
+        train_unique=len(kept),
+        train_weighted_rows=0,
+        valid_rows=0,
+        total_weight=round(sum(x.weight for x in kept), 2),
+        by_stage=by_stage,
+        by_language=by_lang,
+    )
+    return kept, summary
+
+
+def export_repair_trajectories_jsonl(
+    trajectories: Sequence[RepairTrajectory],
+    out_dir: Path,
+    *,
+    exclude_ids: Optional[set[str]] = None,
+    clean_only: bool = False,
+    valid_stride: int = 6,
+) -> tuple[list[RepairTrajectory], RepairCurriculumSummary]:
+    """Export PII-scrubbed, zero-leakage multi-turn `train.jsonl` (tier-weighted) + `valid.jsonl`."""
+    kept, summary = build_repair_trajectory_curriculum(
+        trajectories, exclude_ids=exclude_ids, clean_only=clean_only
+    )
+    out_dir.mkdir(parents=True, exist_ok=True)
+    if len(kept) >= max(2, valid_stride):
+        valid_idx = set(range(valid_stride - 1, len(kept), valid_stride))
+    elif len(kept) >= 2:
+        valid_idx = {len(kept) - 1}
+    else:
+        valid_idx = set()
+
+    train_items = [t for i, t in enumerate(kept) if i not in valid_idx]
+    valid_items = [t for i, t in enumerate(kept) if i in valid_idx]
+
+    train_rows: list[dict[str, Any]] = []
+    for item in train_items:
+        rec = item.to_multiturn_messages()
+        reps = max(1, int(round(item.weight)))
+        for _ in range(reps):
+            train_rows.append(rec)
+    valid_rows = [item.to_multiturn_messages() for item in valid_items]
+
+    train_path = out_dir / "train.jsonl"
+    valid_path = out_dir / "valid.jsonl"
+    _write_jsonl_atomic(train_path, train_rows)
+    _write_jsonl_atomic(valid_path, valid_rows)
+
+    summary.train_unique = len(train_items)
+    summary.train_weighted_rows = len(train_rows)
+    summary.valid_rows = len(valid_rows)
+    summary.train_path = str(train_path)
+    summary.valid_path = str(valid_path)
+    return kept, summary
+
+
+def format_repair_curriculum_plan(summary: RepairCurriculumSummary) -> str:
+    """Format a crisp report for `cortheon evolve --repair-trajectories`."""
+    lines = [
+        "Cortheon Evolve v2 — Multi-Turn Repair-Trajectory Curriculum",
+        f"  Input rows     : {summary.total_input}",
+        f"  Kept unique    : {summary.kept_unique} (multiturn={summary.multiturn_count}, deduped={summary.deduplicated}, "
+        f"dropped_unverified={summary.dropped_unverified}, dropped_leakage={summary.dropped_leakage}, dropped_dirty={summary.dropped_dirty})",
+        f"  Split          : train={summary.train_unique} unique -> {summary.train_weighted_rows} tier-weighted rows | valid={summary.valid_rows}",
+        f"  Total weight   : {summary.total_weight:.1f}",
+        f"  By stage       : {summary.by_stage}",
+        f"  By language    : {summary.by_language}",
+    ]
+    if summary.train_path:
+        lines.append(f"  Train JSONL    : {summary.train_path}")
+    if summary.valid_path:
+        lines.append(f"  Valid JSONL    : {summary.valid_path}")
+    return "\n".join(lines)
+
+
+@dataclass
+class FuseAudit:
+    """Mechanical verification audit proving a LoRA / TIES `.npz` adapter fused into target weights."""
+
+    base_model: str
+    adapter_source: str
+    save_path: str
+    total_tensors: int
+    changed_tensors: int
+    sha256: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+def fuse_mlx_adapter(
+    base_model_dir: Path,
+    adapter_path: Path,
+    save_path: Path,
+    *,
+    adapter_config_path: Optional[Path] = None,
+    python_exe: Optional[str] = None,
+) -> FuseAudit:
+    """Fuse an MLX LoRA adapter directory (or TIES-merged `.npz` soup) directly into model weights
+    and mechanically verify `changed_tensors > 0` so servers can never silently bypass adapters.
+    """
+    py = python_exe or sys.executable
+    if not base_model_dir.exists():
+        raise FileNotFoundError(f"Base model directory not found: {base_model_dir}")
+    if not adapter_path.exists():
+        raise FileNotFoundError(f"Adapter path not found: {adapter_path}")
+
+    work_adapter_dir = adapter_path
+    tmp_dir: Optional[Path] = None
+    if adapter_path.is_file() and adapter_path.suffix == ".npz":
+        cfg_src = adapter_config_path or (adapter_path.parent / "adapter_config.json")
+        if not cfg_src.is_file():
+            raise FileNotFoundError(
+                f"Fusing a `.npz` TIES soup requires `adapter_config.json` (pass --fuse-adapter-config): {cfg_src}"
+            )
+        tmp_dir = save_path.parent / f".cortheon_fuse_{adapter_path.stem}"
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(cfg_src, tmp_dir / "adapter_config.json")
+        conv_script = (
+            "import sys, numpy as np, mlx.core as mx\n"
+            "npz = np.load(sys.argv[1])\n"
+            "mx.save_safetensors(sys.argv[2], {k: mx.array(npz[k]) for k in npz.files})\n"
+        )
+        proc_c = subprocess.run(
+            [py, "-c", conv_script, str(adapter_path), str(tmp_dir / "adapters.safetensors")],
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        if proc_c.returncode != 0:
+            raise RuntimeError(f"Failed converting .npz adapter to safetensors: {proc_c.stderr.strip()[:500]}")
+        work_adapter_dir = tmp_dir
+
+    try:
+        proc_f = subprocess.run(
+            [py, "-m", "mlx_lm.fuse", "--model", str(base_model_dir), "--adapter-path", str(work_adapter_dir), "--save-path", str(save_path)],
+            capture_output=True,
+            text=True,
+            timeout=600,
+        )
+        if proc_f.returncode != 0:
+            raise RuntimeError(f"mlx_lm.fuse failed (rc={proc_f.returncode}): {(proc_f.stderr or proc_f.stdout).strip()[:600]}")
+
+        verify_script = (
+            "import glob, hashlib, json, os, sys, mlx.core as mx\n"
+            "base_dir, fused_dir = sys.argv[1], sys.argv[2]\n"
+            "def _load_all(d):\n"
+            "    out = {}\n"
+            "    for f in sorted(glob.glob(os.path.join(d, '*.safetensors'))):\n"
+            "        out.update(mx.load(f))\n"
+            "    return out\n"
+            "b, f = _load_all(base_dir), _load_all(fused_dir)\n"
+            "changed = [k for k in sorted(b) if k in f and not bool(mx.array_equal(b[k], f[k]))]\n"
+            "h = hashlib.sha256()\n"
+            "for fn in sorted(glob.glob(os.path.join(fused_dir, '*.safetensors'))):\n"
+            "    h.update(os.path.basename(fn).encode())\n"
+            "    h.update(str(os.path.getsize(fn)).encode())\n"
+            "for k in changed[:64]:\n"
+            "    h.update(k.encode())\n"
+            "print(json.dumps({'total': len(b), 'changed': len(changed), 'sha256': h.hexdigest()}))\n"
+        )
+        proc_v = subprocess.run(
+            [py, "-c", verify_script, str(base_model_dir), str(save_path)],
+            capture_output=True,
+            text=True,
+            timeout=180,
+        )
+        if proc_v.returncode != 0:
+            raise RuntimeError(f"Post-fuse tensor verification failed: {proc_v.stderr.strip()[:500]}")
+        info = json.loads(proc_v.stdout.strip().splitlines()[-1])
+        if int(info["changed"]) <= 0:
+            raise RuntimeError(
+                f"Fused model at {save_path} has 0/{info['total']} changed tensors! Aborting silent adapter no-op."
+            )
+        return FuseAudit(
+            base_model=scrub_pii(str(base_model_dir)),
+            adapter_source=scrub_pii(str(adapter_path)),
+            save_path=scrub_pii(str(save_path)),
+            total_tensors=int(info["total"]),
+            changed_tensors=int(info["changed"]),
+            sha256=str(info["sha256"]),
+        )
+    finally:
+        if tmp_dir is not None:
+            shutil.rmtree(tmp_dir, ignore_errors=True)

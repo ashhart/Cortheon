@@ -1,9 +1,9 @@
 """Cortheon — Unified Consensus & Verification Runtime for Frozen Local Models."""
 
-__version__ = "2.5.0"
+__version__ = "2.6.0"
 
 from flash_forge.client import CompletionResult, ModelCapabilities, TensorFoldClient
-from flash_forge.code_forge import CodeCandidate, CodeForgeTrace
+from flash_forge.code_forge import CodeCandidate, CodeForgeTrace, check_python_hygiene, detect_target_language
 from flash_forge.dev_agent import DevForgeResult, run_dev_forge
 from flash_forge.engine import FlashForge as Cortheon
 from flash_forge.engine import ForgeConfig as CortheonConfig
@@ -12,12 +12,18 @@ from flash_forge.evolve import (
     AdapterMergeAudit,
     CurriculumSummary,
     EvolutionLedger,
+    FuseAudit,
     GateConfig,
     GateDecision,
+    RepairCurriculumSummary,
+    RepairTrajectory,
     WeightedExample,
+    build_repair_trajectory_curriculum,
     build_weighted_curriculum,
     evaluate_generation_gate,
+    export_repair_trajectories_jsonl,
     export_weighted_curriculum,
+    fuse_mlx_adapter,
     merge_adapter_weights,
     merge_npz_adapters,
     run_evolution_loop,
@@ -69,6 +75,8 @@ __all__ = [
     "create_cockpit_router",
     "CodeCandidate",
     "CodeForgeTrace",
+    "check_python_hygiene",
+    "detect_target_language",
     "ReasonForgeTrace",
     "ThinkForgeTrace",
     "SpecVerifyTrace",
@@ -90,12 +98,18 @@ __all__ = [
     "AdapterMergeAudit",
     "CurriculumSummary",
     "EvolutionLedger",
+    "FuseAudit",
     "GateConfig",
     "GateDecision",
+    "RepairCurriculumSummary",
+    "RepairTrajectory",
     "WeightedExample",
+    "build_repair_trajectory_curriculum",
     "build_weighted_curriculum",
     "evaluate_generation_gate",
+    "export_repair_trajectories_jsonl",
     "export_weighted_curriculum",
+    "fuse_mlx_adapter",
     "merge_adapter_weights",
     "merge_npz_adapters",
     "run_evolution_loop",
