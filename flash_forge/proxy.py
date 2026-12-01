@@ -27,6 +27,7 @@ import httpx
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
+from .client import _is_loopback_url
 from .cockpit import CockpitBus, create_cockpit_router
 from .code_forge import CodeForgeTrace
 from .engine import FlashForge, ForgeConfig
@@ -165,6 +166,18 @@ def format_proxy_startup_banner(
         ]
     )
     return "\n".join(lines)
+
+
+def _passthrough_async_client(upstream_url: str) -> httpx.AsyncClient:
+    """Upstream passthrough client for streaming and non-streaming requests.
+
+    Loopback upstreams set ``trust_env=False`` so ``HTTP(S)_PROXY`` cannot
+    intercept local servers. Remote upstreams keep the environment proxy.
+    """
+    return httpx.AsyncClient(
+        timeout=httpx.Timeout(600.0, connect=10.0),
+        trust_env=not _is_loopback_url(upstream_url),
+    )
 
 
 def create_app(
@@ -334,7 +347,7 @@ def create_app(
             fwd["model"] = caps.model_id
         upstream_endpoint = f"{upstream_url.rstrip('/')}/chat/completions"
         if not bool(fwd.get("stream", False)):
-            async with httpx.AsyncClient(timeout=httpx.Timeout(600.0, connect=10.0)) as client:
+            async with _passthrough_async_client(upstream_url) as client:
                 r = await client.post(upstream_endpoint, json=fwd)
                 return Response(
                     content=r.content,
@@ -343,7 +356,7 @@ def create_app(
                 )
 
         async def _stream_upstream() -> AsyncIterator[bytes]:
-            async with httpx.AsyncClient(timeout=httpx.Timeout(600.0, connect=10.0)) as client:
+            async with _passthrough_async_client(upstream_url) as client:
                 async with client.stream("POST", upstream_endpoint, json=fwd) as r:
                     async for chunk in r.aiter_bytes():
                         if chunk:
