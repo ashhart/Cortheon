@@ -83,7 +83,7 @@ _INVALID_NODE_REPRO_EXCS = frozenset(
 _INVALID_SHELL_REPRO_EXCS = frozenset({"SyntaxError", "CommandNotFound"})
 _INVALID_GO_REPRO_EXCS = frozenset({"GoBuildError"})
 
-SUPPORTED_RUNNERS: tuple[str, ...] = ("auto", "python", "node", "go", "shell")
+SUPPORTED_RUNNERS: tuple[str, ...] = ("auto", "python", "node", "go", "shell", "c", "cpp", "fortran")
 _RUNNER_ALIASES: dict[str, str] = {
     "auto": "auto",
     "python": "python",
@@ -98,6 +98,11 @@ _RUNNER_ALIASES: dict[str, str] = {
     "shell": "shell",
     "sh": "shell",
     "bash": "shell",
+    "c": "c",
+    "cpp": "cpp",
+    "c++": "cpp",
+    "fortran": "fortran",
+    "f90": "fortran",
 }
 _EXT_TO_RUNNER: dict[str, str] = {
     ".py": "python",
@@ -111,6 +116,17 @@ _EXT_TO_RUNNER: dict[str, str] = {
     ".cts": "node",
     ".tsx": "node",
     ".go": "go",
+    ".c": "c",
+    ".h": "c",
+    ".cpp": "cpp",
+    ".cc": "cpp",
+    ".cxx": "cpp",
+    ".hpp": "cpp",
+    ".f90": "fortran",
+    ".f95": "fortran",
+    ".f03": "fortran",
+    ".f08": "fortran",
+    ".f": "fortran",
     ".sh": "shell",
     ".bash": "shell",
     ".rs": "python",
@@ -128,6 +144,17 @@ _EXT_TO_MARKDOWN_LANG: dict[str, str] = {
     ".cts": "typescript",
     ".tsx": "tsx",
     ".go": "go",
+    ".c": "c",
+    ".h": "c",
+    ".cpp": "cpp",
+    ".cc": "cpp",
+    ".cxx": "cpp",
+    ".hpp": "cpp",
+    ".f90": "fortran",
+    ".f95": "fortran",
+    ".f03": "fortran",
+    ".f08": "fortran",
+    ".f": "fortran",
     ".rs": "rust",
     ".zig": "zig",
     ".sh": "sh",
@@ -626,6 +653,11 @@ _NODE_TAGS = frozenset({"javascript", "js", "mjs", "cjs", "typescript", "ts", "m
 _TS_TAGS = frozenset({"typescript", "ts", "mts", "cts"})
 _SHELL_TAGS = frozenset({"sh", "bash", "shell", "zsh"})
 _GO_TAGS = frozenset({"go", "golang"})
+_COMPILED_TAGS = {
+    "c": frozenset({"c"}),
+    "cpp": frozenset({"cpp", "c++", "cxx"}),
+    "fortran": frozenset({"fortran", "f", "f90", "f95"}),
+}
 
 
 def _extract_fenced_blocks(raw_output: str, preferred_tags: frozenset[str]) -> list[tuple[str, str]]:
@@ -831,6 +863,17 @@ def _extract_valid_reproducer(raw_output: str, *, runner: str = "python") -> Opt
             return None
         valid_go.sort(key=lambda x: x[0])
         return valid_go[-1][1].strip()
+
+    if runner in _COMPILED_TAGS:
+        candidates = [code for _, code in _extract_fenced_blocks(raw_output, _COMPILED_TAGS[runner])]
+        if not candidates and not has_fence:
+            stripped = raw_output.strip()
+            marker = r"\bmain\s*\(" if runner in {"c", "cpp"} else r"\bprogram\b"
+            if re.search(marker, stripped, re.IGNORECASE):
+                candidates.append(stripped)
+        marker = r"\bmain\s*\(" if runner in {"c", "cpp"} else r"\bprogram\b"
+        valid = [code.strip() for code in candidates if re.search(marker, code, re.IGNORECASE)]
+        return max(valid, key=len) if valid else None
 
     return None
 
@@ -1227,6 +1270,108 @@ def _run_shell_reproducer_in_sandbox(
     )
 
 
+@dataclass
+class _CompiledCommand:
+    compile_argv: list[str]
+    run_argv: list[str]
+    extra_env: dict[str, str]
+    mpi: bool = False
+
+
+def _build_compiled_command(runner: str, source: str, source_path: str, binary_path: str) -> _CompiledCommand:
+    """Build compiler and launch argv for one C, C++, or Fortran reproducer."""
+    uses_mpi = bool(
+        re.search(r"#\s*include\s*[<\"]mpi\.h[>\"]|^\s*use\s+mpi(?:_f08)?\b|^\s*include\s*['\"]mpif\.h['\"]", source, re.I | re.M)
+    )
+    uses_openmp = bool(
+        re.search(r"#\s*pragma\s+omp\b|#\s*include\s*[<\"]omp\.h[>\"]|!\$omp\b|^\s*use\s+omp_lib\b", source, re.I | re.M)
+    )
+    candidates = {
+        "c": ("mpicc",) if uses_mpi else ("gcc", "clang"),
+        "cpp": ("mpicxx",) if uses_mpi else ("g++", "clang++"),
+        "fortran": ("mpif90",) if uses_mpi else ("gfortran", "ifx"),
+    }
+    if runner not in candidates:
+        raise ValueError(f"Unsupported compiled runner: {runner}")
+    compiler = next(((name, shutil.which(name)) for name in candidates[runner] if shutil.which(name)), None)
+    if not compiler:
+        required = " or ".join(candidates[runner])
+        raise RuntimeError(f"A compiler ({required}) is required for runner='{runner}' but was not found on PATH.")
+
+    compiler_name, compiler_path = compiler
+    if compiler_name == "ifx":
+        compile_argv = [compiler_path, "-O2", "-warn", "all", "-I", "."]
+        if uses_openmp:
+            compile_argv.append("-qopenmp")
+    else:
+        compile_argv = [compiler_path, "-O2", "-Wall", "-Wextra", "-I", "."]
+        if uses_openmp:
+            compile_argv.append("-fopenmp")
+    if runner == "cpp" and uses_mpi:
+        compile_argv.append("-DOMPI_SKIP_MPICXX")
+    compile_argv.extend((source_path, "-o", binary_path))
+    extra_env = {"OMP_NUM_THREADS": "2"} if uses_openmp else {}
+    if uses_mpi:
+        mpirun = shutil.which("mpirun") or shutil.which("mpiexec")
+        if not mpirun:
+            raise RuntimeError("MPI runtime (mpirun or mpiexec) is required for MPI reproducers but was not found on PATH.")
+        run_argv = (
+            [mpirun, "--oversubscribe", "-np", "2", binary_path]
+            if Path(mpirun).name == "mpirun"
+            else [mpirun, "-n", "2", binary_path]
+        )
+        extra_env.update({
+            "OMPI_MCA_btl": "self,vader",
+            "OMPI_ALLOW_RUN_AS_ROOT": "1",
+            "OMPI_ALLOW_RUN_AS_ROOT_CONFIRM": "1",
+        })
+    else:
+        run_argv = [binary_path]
+    return _CompiledCommand(compile_argv, run_argv, extra_env, uses_mpi)
+
+
+def _run_compiled_reproducer_in_sandbox(
+    reproducer_code: str, runner: str, worktree_dir: Path, timeout_s: float
+) -> _SandboxRunInfo:
+    """Compile and execute a native reproducer with every generated file in sandbox temp."""
+    ext = {"c": ".c", "cpp": ".cpp", "fortran": ".f90"}[runner]
+    source_path = "{TMPDIR}/reproducer" + ext
+    binary_path = "{TMPDIR}/reproducer"
+    command = _build_compiled_command(runner, reproducer_code, source_path, binary_path)
+    compile_cmd = shlex.join(command.compile_argv)
+    run_cmd = shlex.join(command.run_argv)
+    if command.mpi:
+        log_path = "{TMPDIR}/mpi-launch.log"
+        single_rank = shlex.join([command.run_argv[-1]])
+        run_cmd = (
+            f"if {run_cmd} > {shlex.quote(log_path)} 2>&1; then cat {shlex.quote(log_path)}; "
+            f"else status=$?; if grep -Eiq 'not enough slots|no available slots|failed to create.*shared memory|"
+            f"shared memory.*failed' {shlex.quote(log_path)}; then cat {shlex.quote(log_path)}; "
+            f"echo 'MPI launch unavailable; retrying as a single rank'; {single_rank}; "
+            f"else cat {shlex.quote(log_path)}; exit \"$status\"; fi; fi"
+        )
+    script = f"if ! {compile_cmd}; then echo __CORTHEON_COMPILE_ERROR__; exit 125; fi; {run_cmd}"
+    result = _run_command_in_os_sandbox(
+        ["sh", "-c", script],
+        cwd=worktree_dir,
+        timeout_s=max(float(timeout_s), 45.0),
+        extra_env=command.extra_env,
+        tmp_files={Path(source_path).name: reproducer_code},
+    )
+    combined = "\n".join(part for part in (result.stdout.strip(), result.stderr.strip()) if part).strip()
+    compile_failed = "__CORTHEON_COMPILE_ERROR__" in combined
+    clean = combined.replace("__CORTHEON_COMPILE_ERROR__", "").strip()
+    if result.timed_out:
+        exc_name = "TimeoutError"
+    elif result.ok:
+        exc_name = None
+    elif compile_failed:
+        exc_name = "CompileError"
+    else:
+        exc_name = f"NativeExit{result.returncode}"
+    return _SandboxRunInfo(result, _clip_failure_output(clean), exc_name, compile_failed, None)
+
+
 def _find_go_package_dir(worktree_dir: Path, reproducer_code: str, diff_files: list[str]) -> Path:
     m_pkg = re.search(r"^\s*package\s+(\w+)", reproducer_code, re.MULTILINE)
     repro_pkg = m_pkg.group(1) if m_pkg else ""
@@ -1356,6 +1501,8 @@ def _run_reproducer_in_sandbox(
         return _run_shell_reproducer_in_sandbox(reproducer_code, worktree_dir, timeout_s)
     if runner == "go":
         return _run_go_reproducer_in_sandbox(reproducer_code, worktree_dir, timeout_s, diff_files or [])
+    if runner in {"c", "cpp", "fortran"}:
+        return _run_compiled_reproducer_in_sandbox(reproducer_code, runner, worktree_dir, timeout_s)
     return _run_python_reproducer_in_sandbox(reproducer_code, worktree_dir, user_repo_dir, timeout_s)
 
 
@@ -1370,6 +1517,8 @@ def _is_invalid_reproducer_failure(info: _SandboxRunInfo, runner: str) -> bool:
         return bool(info.last_in_repro and info.exc_name in _INVALID_SHELL_REPRO_EXCS)
     if runner == "go":
         return bool(info.last_in_repro and info.exc_name in _INVALID_GO_REPRO_EXCS)
+    if runner in {"c", "cpp", "fortran"}:
+        return bool(info.last_in_repro and info.exc_name == "CompileError")
     return False
 
 
@@ -1586,7 +1735,7 @@ def _parse_fix_candidate(
             target_runner = _EXT_TO_RUNNER.get(Path(target).suffix.lower(), "")
             pref_tags = (
                 _NODE_TAGS if target_runner == "node"
-                else (_SHELL_TAGS if target_runner == "shell" else (_GO_TAGS if target_runner == "go" else frozenset()))
+                else (_SHELL_TAGS if target_runner == "shell" else (_GO_TAGS if target_runner == "go" else (_COMPILED_TAGS.get(target_runner, frozenset()))))
             )
             blocks = _extract_fenced_blocks(raw_output, pref_tags)
             if blocks:
