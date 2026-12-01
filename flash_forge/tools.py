@@ -12,6 +12,7 @@ import difflib
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -60,7 +61,7 @@ def is_real_test_command(cmd: str) -> bool:
             continue
         exe = Path(tokens[0]).name.lower()
         rest = [t.lower() for t in tokens[1:]]
-        if exe in {"pytest", "ctest", "bench_runner", "test_runner", "bench"}:
+        if exe in {"pytest", "ctest", "bench_runner", "test_runner", "bench", "mpirun", "mpiexec", "gfortran", "ifx"}:
             return True
         if exe in {"python", "python3"} or exe.startswith("python3."):
             if len(rest) >= 2 and rest[0] == "-m" and rest[1] in {"pytest", "unittest"}:
@@ -184,9 +185,21 @@ class AgentToolbelt:
             return ToolResult(False, f"read_file error: {exc}")
 
     def _check_c_syntax(self, target: Path, candidate_content: str) -> Optional[str]:
-        """Fast (~50ms) clang -fsyntax-only type/intrinsic check for C/C++ kernels before saving."""
+        """Fast compiler syntax check for C/C++ sources before saving."""
         import tempfile
-        compiler = "clang++" if target.suffix in {".cpp", ".cc", ".cxx", ".mm"} else "clang"
+        is_cpp = target.suffix.lower() in {".cpp", ".cc", ".cxx", ".hpp"}
+        is_mpi = bool(re.search(r"#\s*include\s*[<\"]mpi\.h[>\"]", candidate_content, re.I))
+        is_openmp = bool(re.search(r"#\s*pragma\s+omp\b|#\s*include\s*[<\"]omp\.h[>\"]", candidate_content, re.I))
+        choices = ("mpicxx",) if is_mpi and is_cpp else (("mpicc",) if is_mpi else (("clang++", "g++") if is_cpp else ("clang", "gcc")))
+        compiler = next((shutil.which(name) for name in choices if shutil.which(name)), None)
+        if not compiler:
+            return None
+        lang = "c++" if is_cpp else "c"
+        args = [compiler, "-x", lang, "-fsyntax-only", "-O2", "-Wall", "-Wextra", "-I", str(target.parent), "-I", str(self.root)]
+        if is_openmp:
+            args.append("-fopenmp")
+        if is_mpi and is_cpp:
+            args.append("-DOMPI_SKIP_MPICXX")
         with tempfile.NamedTemporaryFile(
             mode="w",
             suffix=target.suffix,
@@ -199,7 +212,7 @@ class AgentToolbelt:
             tmp_path = Path(tf.name)
         try:
             proc = subprocess.run(
-                [compiler, "-fsyntax-only", "-O3", "-Wall", "-Wextra", "-I", str(target.parent), "-I", str(self.root), str(tmp_path)],
+                [*args, str(tmp_path)],
                 cwd=str(self.root),
                 capture_output=True,
                 text=True,
@@ -208,6 +221,41 @@ class AgentToolbelt:
             if proc.returncode != 0:
                 err = proc.stderr.replace(str(tmp_path), self._rel(target)).strip()
                 return err[:1400]
+            return None
+        except FileNotFoundError:
+            return None
+        finally:
+            tmp_path.unlink(missing_ok=True)
+
+    def _check_fortran_syntax(self, target: Path, candidate_content: str) -> Optional[str]:
+        """Run a Fortran syntax-only check when a suitable compiler is installed."""
+        import tempfile
+        is_mpi = bool(re.search(r"^\s*use\s+mpi(?:_f08)?\b|^\s*include\s*['\"]mpif\.h['\"]", candidate_content, re.I | re.M))
+        is_openmp = bool(re.search(r"!\$omp\b|^\s*use\s+omp_lib\b", candidate_content, re.I | re.M))
+        choices = ("mpif90",) if is_mpi else ("gfortran", "ifx")
+        compiler = next((shutil.which(name) for name in choices if shutil.which(name)), None)
+        if not compiler:
+            return None
+        if Path(compiler).name == "ifx":
+            args = [compiler, "-syntax-only", "-warn", "all"]
+            if is_openmp:
+                args.append("-qopenmp")
+        else:
+            args = [compiler, "-fsyntax-only", "-Wall", "-Wextra"]
+            if is_openmp:
+                args.append("-fopenmp")
+        with tempfile.NamedTemporaryFile(
+            mode="w", suffix=target.suffix, dir=str(target.parent), prefix=".ff_chk_",
+            delete=False, encoding="utf-8",
+        ) as tf:
+            tf.write(candidate_content)
+            tmp_path = Path(tf.name)
+        try:
+            proc = subprocess.run(
+                [*args, str(tmp_path)], cwd=str(self.root), capture_output=True, text=True, timeout=25
+            )
+            if proc.returncode:
+                return proc.stderr.replace(str(tmp_path), self._rel(target)).strip()[:1400]
             return None
         except FileNotFoundError:
             return None
@@ -229,13 +277,17 @@ class AgentToolbelt:
                         False,
                         f"Refused write_file({path}): Python SyntaxError line {exc.lineno}: {exc.msg}",
                     )
-            elif target.suffix in {".c", ".cpp", ".cc", ".cxx"}:
+            elif target.suffix.lower() in {".c", ".h", ".cpp", ".cc", ".cxx", ".hpp"}:
                 c_err = self._check_c_syntax(target, content)
                 if c_err:
                     return ToolResult(
                         False,
                         f"Refused write_file({path}): C/C++ compiler error (fix these EXACT lines!):\n{c_err}",
                     )
+            elif target.suffix.lower() in {".f90", ".f95", ".f03", ".f08", ".f"}:
+                f_err = self._check_fortran_syntax(target, content)
+                if f_err:
+                    return ToolResult(False, f"Refused write_file({path}): Fortran compiler error:\n{f_err}")
             target.write_text(content, encoding="utf-8")
             rel = self._rel(target)
             nlines = len(content.splitlines())
@@ -288,13 +340,17 @@ class AgentToolbelt:
                         False,
                         f"Refused edit_file({path}): resulting Python SyntaxError line {exc.lineno}: {exc.msg}",
                     )
-            elif target.suffix in {".c", ".cpp", ".cc", ".cxx"}:
+            elif target.suffix.lower() in {".c", ".h", ".cpp", ".cc", ".cxx", ".hpp"}:
                 c_err = self._check_c_syntax(target, updated)
                 if c_err:
                     return ToolResult(
                         False,
                         f"Refused edit_file({path}): C/C++ compiler error:\n{c_err}",
                     )
+            elif target.suffix.lower() in {".f90", ".f95", ".f03", ".f08", ".f"}:
+                f_err = self._check_fortran_syntax(target, updated)
+                if f_err:
+                    return ToolResult(False, f"Refused edit_file({path}): Fortran compiler error:\n{f_err}")
             target.write_text(updated, encoding="utf-8")
             rel = self._rel(target)
             return ToolResult(True, f"Edited {rel} cleanly (compile/syntax OK). Run tests/benchmark next!", modified_file=rel)
