@@ -81,6 +81,18 @@ Direct paired A/B testing whether **100% Card-Free `SkillForge`** (zero static `
 
 - **Empirical Context-Rot & Pareto-Gate Proof:** On official MATH Level 3–5, dropping static prompt cards + exemplars for lean live sandbox discovery improved accuracy by `+13.3 pts` while cutting calls `25%` (`3.83 → 2.87`) and speeding up wall time `1.58×` (`12.83s → 8.10s`). On unfamiliar `chronoforge` APIs, live un-gated 7B `probation` bullets introduced 1 slip (`CF05`, `15/16 → 14/16`), directly validating `PlaybookStore`'s default `include_probation=False` strict GEPA Pareto-active gate.
 
+### 1f. Live End-to-End Proof of All Four `God-Mode` Engines (`Qwen3.6-35B-A3B-MLX-4bit`, `macos-seatbelt`)
+
+Complete live proof of all four autonomous verification engines in [`results/god_mode_live_proof_qwen36_35b.json`](results/god_mode_live_proof_qwen36_35b.json) (`Qwen3.6-35B-A3B-MLX-4bit` via `mlx_lm.server`, `289.5s` total wall time, `macos-seatbelt` OS sandbox):
+
+| God-Mode Engine | Benchmark Target | Verified Outcome | Mechanical Gate & Proof Details | Wall |
+|---|---|---|---|---:|
+| **`PerfForge`** (`cortheon god perf`) | `subarray_sum_k` (`O(N²)` baseline, `N=3,000`) | **`385.03×` speedup** (`65.86ms → 0.17ms`) | `4/4` bit-exact equivalent streams (15 eq cases + bench output), 5-trial median | `11.6s` |
+| **`PerfForge`** (`cortheon god perf`) | `range_sum_queries` (`O(Q·N)` baseline, `N=3.5k, Q=2.5k`) | **`257.52×` speedup** (`40.77ms → 0.16ms`) | `4/4` bit-exact equivalent streams (10 eq cases + bench output), 5-trial median | `9.6s` |
+| **`PruneForge`** (`cortheon god prune --guard`) | Multi-file `ledger_app` (`85` SLOC + `pytest`) | **`−52.94%` SLOC** (`85 → 40`, `−45` lines) | `pytest` green; live `cortheon guard` caught `2` Phase-2 LLM regressions & rolled back cleanly to Phase-1 | `155.4s` |
+| **`ChronicleForge`** (`cortheon god chronicle`) | `billing_history` (`4` historical bug-fix commits) | **`3/4` dual-proven** property tests | Every emitted test **FAILED on buggy parent** + **PASSED on HEAD**; generated `pytest` suite passed on `HEAD` | `49.5s` |
+| **`InvariantForge`** (`cortheon god invariants`) | `escrow_math` (`4` financial/cap functions) | **`3 PROVEN` + `1 REFUTED`** (`1` unproven) | `3` `z3_unsat` theorems + `1` `z3_sat_exec_confirmed` counterexample (`transfer_cents(0,-1,0)->(0,-1)`, `0` FP) | `63.0s` |
+
 ---
 
 ## 2. Compute-Matched `CodeForge v7` & `v8` Ablation on Official `LiveCodeBench v6 Hard` (32/32 Paired ABC Hard, `GLM-5.3-Flash-TFQ3`)

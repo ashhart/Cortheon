@@ -5,6 +5,21 @@ All notable changes to Cortheon are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.9.0] - 2026-12-03
+
+### Added
+- **Cortheon God-Mode Suite — Four Mechanically-Verified Autonomous Engineering Engines (`flash_forge/god_mode.py`, `tests/test_god_mode.py`, CLI `cortheon god perf|prune|chronicle|invariants`, SDK `cortheon.run_*_forge`, MCP `cortheon_god`):**
+  Every engine executes strictly inside Cortheon's OS sandbox (`macos-seatbelt` / `linux-bwrap`) and ephemeral `git worktree`s, refusing unverified claims:
+  1. **`PerfForge` (`cortheon god perf`, `run_perf_forge`) — *"Make this 100× faster"*:** Profiles baseline median wall-clock time + `cProfile` hotspots inside the OS sandbox, locks 100% bit-exact behavioral equivalence across deterministic + randomized fuzz cases AND the full benchmark input, and races 4 parallel optimization streams (`algo_drop`, `vectorize_numpy`, `math_closed_form`, `micro_tight`) with inline TIR self-repair, promoting ONLY exact equivalent speedups (`speedup > 1.0x`).
+  2. **`PruneForge` (`cortheon god prune`, `run_prune_forge`) — *"Delete half the codebase without breaking anything"*:** Phase 1 (0 LLM calls) runs hierarchical AST delta-debugging (`ddmin`) deleting dead functions/classes + Phase 1b orphaned dead-import sweep (preserving `from __future__ import ...`) inside ephemeral OS-sandboxed worktrees gated on `verify_cmd`; Phase 2 (optional LLM) performs semantic consolidation of live code gated on BOTH `verify_cmd` AND `cortheon guard` adversarial equivalence verification against the Phase-1 snapshot, automatically rolling back Phase 2 if `cortheon guard` proves any live-code regression.
+  3. **`ChronicleForge` (`cortheon god chronicle`, `run_chronicle_forge`) — *"Turn every bug we've ever fixed into a property test"*:** Mines `git log` historical bug-fix commits (`parent_sha -> fix_sha`), synthesizes generalized 100-input randomized property tests per fix with inline TIR repair, and dual-proves inside OS-sandboxed detached worktrees that EVERY emitted test **FAILS cleanly on `parent_sha`** (catches the real historical bug) AND **PASSES on `HEAD`**, assembling a ready-to-commit pytest suite.
+  4. **`InvariantForge` (`cortheon god invariants`, `run_invariant_forge`, `verify_invariant_z3_sandbox`) — *"Find all implicit invariants, formally prove them or find counterexamples"*:** Discovers implicit invariants and encodes each in **Z3 SMT** inside the OS sandbox with mechanical anti-cheat instrumentation on `z3.Solver.check` / `z3.Optimize.check` and live target callables: `PROVEN` requires genuine `z3.unsat`, and `REFUTED` requires `z3.sat` PLUS concrete execution confirmation against the real Python target (`verified_against_real_code=True`, zero-FP enforcement), with inline Z3 TIR self-repair.
+  - **Live 4-Engine End-to-End Receipt (`results/god_mode_live_proof_qwen36_35b.json`, `Qwen3.6-35B-A3B-MLX-4bit`, `macos-seatbelt`, `289.5s` total):**
+    - *`PerfForge`:* **`385.03×`** bit-exact speedup on `subarray_sum_k` (`65.86ms → 0.17ms`, `11.6s`) and **`257.52×`** bit-exact speedup on `range_sum_queries` (`40.77ms → 0.16ms`, `9.6s`), `4/4` equivalent streams each.
+    - *`PruneForge`:* **`85 → 40 SLOC` (`−52.94%`, `−45 lines`)**, `verify_ok=True`; live `cortheon guard` caught `2` subtle regressions in Phase-2 LLM consolidation and cleanly rolled back to the verified Phase-1 AST+dead-import prune (`0` regressions in applied tree).
+    - *`ChronicleForge`:* **`3/4` dual-proven** generalized property tests (`FAIL on buggy parent` + `PASS on HEAD`), assembled pytest suite `PASS` on `HEAD` (`49.5s`).
+    - *`InvariantForge`:* **`3 PROVEN` (`z3_unsat`: conservation, idempotency, coupon bounds) + `1 REFUTED` (`z3_sat_exec_confirmed`, `verified_real=True`: concrete counterexample `transfer_cents(0, -1, 0) -> (0, -1)`) + `1 UNPROVEN` (`0` false positives)** (`63.0s`).
+
 ## [2.8.0] - 2026-12-03
 
 ### Added

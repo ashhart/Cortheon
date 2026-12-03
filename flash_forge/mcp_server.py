@@ -40,7 +40,7 @@ from .skill_loader import SkillPack
 
 DEFAULT_UPSTREAM_URL = "http://127.0.0.1:8080/v1"
 SERVER_NAME = "cortheon"
-SERVER_VERSION = "2.8.0"
+SERVER_VERSION = "2.9.0"
 DEFAULT_PROTOCOL_VERSION = "2024-11-05"
 SUPPORTED_PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 
@@ -224,6 +224,65 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
                     "description": "Optional playbook domain filter (math, code, repo, lean, general).",
                 },
             },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "cortheon_god",
+        "description": (
+            "Run a Cortheon God-Mode mechanically-verified autonomous engine inside the OS sandbox: "
+            "`perf` (equivalence-locked 100x speedup racing), `prune` (safe AST/LLM codebase deletion "
+            "gated on verify_cmd), `chronicle` (mine git bug-fix history into dual-proven property tests), "
+            "or `invariants` (discover implicit invariants and formally PROVE via Z3 SMT or REFUTE with real counterexamples)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": ["perf", "prune", "chronicle", "invariants"],
+                    "description": "Which God-Mode engine to invoke.",
+                },
+                "file_path": {
+                    "type": "string",
+                    "description": "Target Python file path (required for `perf` and `invariants`).",
+                },
+                "harness_path": {
+                    "type": "string",
+                    "description": "Equivalence + benchmark harness Python file path (required for `perf`).",
+                },
+                "repo_path": {
+                    "type": "string",
+                    "description": "Target git repository path (required for `prune` and `chronicle`).",
+                },
+                "verify_cmd": {
+                    "type": "string",
+                    "default": "pytest -q",
+                    "description": "Shell verification command that must stay 100% green (for `prune`).",
+                },
+                "no_llm": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Run deterministic AST delta-debugging only without LLM calls (for `prune`).",
+                },
+                "apply": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Apply verified winning edits to disk (default: false).",
+                },
+                "max_items": {
+                    "type": "integer",
+                    "default": 5,
+                    "minimum": 1,
+                    "maximum": 20,
+                    "description": "Max commits (`chronicle`) or invariants (`invariants`) or streams (`perf`).",
+                },
+                "url": {
+                    "type": "string",
+                    "description": "Optional OpenAI-compatible upstream model URL override.",
+                },
+            },
+            "required": ["action"],
             "additionalProperties": False,
         },
     },
@@ -938,6 +997,44 @@ class MCPServer:
                 "domain": domain.strip(),
             }
 
+        if tool_name == "cortheon_god":
+            action = args.get("action")
+            if action not in ("perf", "prune", "chronicle", "invariants"):
+                raise ValueError("cortheon_god 'action' must be one of: perf, prune, chronicle, invariants")
+            file_path = args.get("file_path")
+            harness_path = args.get("harness_path")
+            repo_path = args.get("repo_path")
+            verify_cmd = args.get("verify_cmd", "pytest -q")
+            no_llm = args.get("no_llm", False)
+            apply = args.get("apply", False)
+            max_items = args.get("max_items", 5)
+            url = args.get("url")
+            if action == "perf" and not (isinstance(file_path, str) and file_path.strip() and isinstance(harness_path, str) and harness_path.strip()):
+                raise ValueError("cortheon_god action='perf' requires 'file_path' and 'harness_path'")
+            if action == "invariants" and not (isinstance(file_path, str) and file_path.strip()):
+                raise ValueError("cortheon_god action='invariants' requires 'file_path'")
+            if action in ("prune", "chronicle") and not (isinstance(repo_path, str) and repo_path.strip()):
+                raise ValueError(f"cortheon_god action='{action}' requires 'repo_path'")
+            if not isinstance(verify_cmd, str) or not verify_cmd.strip():
+                raise ValueError("cortheon_god 'verify_cmd' must be a non-empty string")
+            if not isinstance(no_llm, bool) or not isinstance(apply, bool):
+                raise ValueError("cortheon_god 'no_llm' and 'apply' must be booleans")
+            if not _is_strict_int(max_items) or not (1 <= max_items <= 20):
+                raise ValueError("cortheon_god 'max_items' must be an integer between 1 and 20")
+            if url is not None and (not isinstance(url, str) or not url.strip()):
+                raise ValueError("cortheon_god 'url' must be a non-empty string when provided")
+            return {
+                "action": action,
+                "file_path": file_path.strip() if isinstance(file_path, str) else None,
+                "harness_path": harness_path.strip() if isinstance(harness_path, str) else None,
+                "repo_path": repo_path.strip() if isinstance(repo_path, str) else None,
+                "verify_cmd": verify_cmd.strip(),
+                "no_llm": no_llm,
+                "apply": apply,
+                "max_items": max_items,
+                "url": self._resolve_url(url),
+            }
+
         raise ValueError(f"Unknown tool: {tool_name}")
 
     async def _dispatch_tool(
@@ -1047,6 +1144,73 @@ class MCPServer:
                 "playbook_bullet_ids": used_ids,
                 "formatted": prompt_block,
             }
+
+        if tool_name == "cortheon_god":
+            from pathlib import Path as _Path
+            from .god_mode import (
+                run_chronicle_forge,
+                run_invariant_forge,
+                run_perf_forge,
+                run_prune_forge,
+            )
+
+            action = args["action"]
+            if action == "prune" and args["no_llm"]:
+                rep = await run_prune_forge(
+                    args["repo_path"],
+                    args["verify_cmd"],
+                    client=None,
+                    apply_winner=args["apply"],
+                    enable_semantic_consolidation=False,
+                    on_event=on_event,
+                )
+                return rep.to_dict()
+
+            client = TensorFoldClient(
+                base_url=args["url"],
+                model=self.model,
+                api_key=self.api_key,
+            )
+            try:
+                await client.probe()
+                if action == "perf":
+                    rep = await run_perf_forge(
+                        client,
+                        _Path(args["file_path"]).read_text(encoding="utf-8"),
+                        _Path(args["harness_path"]).read_text(encoding="utf-8"),
+                        num_streams=min(4, args["max_items"]),
+                        on_event=on_event,
+                    )
+                    if args["apply"] and rep.ok and rep.winner_code:
+                        _Path(args["file_path"]).write_text(rep.winner_code, encoding="utf-8")
+                    return rep.to_dict()
+                if action == "prune":
+                    rep = await run_prune_forge(
+                        args["repo_path"],
+                        args["verify_cmd"],
+                        client=client,
+                        apply_winner=args["apply"],
+                        enable_semantic_consolidation=True,
+                        on_event=on_event,
+                    )
+                    return rep.to_dict()
+                if action == "chronicle":
+                    rep = await run_chronicle_forge(
+                        client,
+                        args["repo_path"],
+                        max_commits=args["max_items"],
+                        on_event=on_event,
+                    )
+                    return rep.to_dict()
+                rep = await run_invariant_forge(
+                    client,
+                    _Path(args["file_path"]).read_text(encoding="utf-8"),
+                    max_invariants=args["max_items"],
+                    on_event=on_event,
+                )
+                return rep.to_dict()
+            finally:
+                await client.close()
 
         raise ValueError(f"Unknown tool: {tool_name}")
 

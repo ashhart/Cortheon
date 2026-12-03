@@ -1,0 +1,206 @@
+{
+  "suite": "cortheon_v290_god_mode_live_proof",
+  "model": "Qwen3.6-35B-A3B-MLX-4bit",
+  "backend": "mlx_lm.server",
+  "hardware": "Apple Silicon M3 Ultra (local)",
+  "total_wall_s": 289.54,
+  "perf_forge": {
+    "targets": [
+      {
+        "id": "subarray_sum_k",
+        "ok": true,
+        "speedup": 385.03,
+        "baseline_ms": 65.8597,
+        "winner_ms": 0.1727,
+        "winner_name": "math_closed_form",
+        "wall_s": 11.62,
+        "sandbox_backend": "macos-seatbelt",
+        "num_candidates": 4,
+        "num_equivalent": 4,
+        "candidates": [
+          {
+            "name": "algo_drop",
+            "equivalent": true,
+            "speedup": 361.65,
+            "candidate_ms": 0.2014,
+            "repaired": false
+          },
+          {
+            "name": "vectorize_numpy",
+            "equivalent": true,
+            "speedup": 263.61,
+            "candidate_ms": 0.2498,
+            "repaired": false
+          },
+          {
+            "name": "math_closed_form",
+            "equivalent": true,
+            "speedup": 385.03,
+            "candidate_ms": 0.1727,
+            "repaired": false
+          },
+          {
+            "name": "micro_tight",
+            "equivalent": true,
+            "speedup": 1.0,
+            "candidate_ms": 66.302,
+            "repaired": false
+          }
+        ]
+      },
+      {
+        "id": "range_sum_queries",
+        "ok": true,
+        "speedup": 257.52,
+        "baseline_ms": 40.7682,
+        "winner_ms": 0.1552,
+        "winner_name": "micro_tight",
+        "wall_s": 9.568,
+        "sandbox_backend": "macos-seatbelt",
+        "num_candidates": 4,
+        "num_equivalent": 4,
+        "candidates": [
+          {
+            "name": "algo_drop",
+            "equivalent": true,
+            "speedup": 187.25,
+            "candidate_ms": 0.2341,
+            "repaired": false
+          },
+          {
+            "name": "vectorize_numpy",
+            "equivalent": true,
+            "speedup": 159.88,
+            "candidate_ms": 0.2531,
+            "repaired": false
+          },
+          {
+            "name": "math_closed_form",
+            "equivalent": true,
+            "speedup": 248.1,
+            "candidate_ms": 0.1617,
+            "repaired": false
+          },
+          {
+            "name": "micro_tight",
+            "equivalent": true,
+            "speedup": 257.52,
+            "candidate_ms": 0.1552,
+            "repaired": false
+          }
+        ]
+      }
+    ],
+    "max_speedup": 385.03,
+    "all_over_100x": true
+  },
+  "prune_forge": {
+    "ok": true,
+    "baseline_sloc": 85,
+    "final_sloc": 40,
+    "lines_deleted": 45,
+    "reduction_pct": 52.94,
+    "deleted_symbols": [
+      "ledger.py:dead_v1_audit_hash",
+      "ledger.py:dead_v1_variance_report",
+      "ledger.py:DeadV1BatchProcessor",
+      "reporting.py:dead_export_csv_v1",
+      "reporting.py:dead_export_markdown_table",
+      "reporting.py:DeadHtmlStatementRenderer",
+      "ledger.py:import:json",
+      "ledger.py:import:hashlib",
+      "ledger.py:import:statistics",
+      "ledger.py:import:uuid",
+      "reporting.py:import:csv",
+      "reporting.py:import:io",
+      "semantic_consolidation_rejected_by_guard:2_bugs"
+    ],
+    "touched_files": [
+      "ledger.py",
+      "reporting.py"
+    ],
+    "verify_ok": true,
+    "guard_bugs_found": 2,
+    "wall_s": 155.372,
+    "sandbox_backend": "macos-seatbelt"
+  },
+  "chronicle_forge": {
+    "ok": true,
+    "commits_scanned": 4,
+    "proven_count": 3,
+    "rejected_count": 1,
+    "generated_suite_pytest_passed_on_head": true,
+    "wall_s": 49.502,
+    "sandbox_backend": "macos-seatbelt",
+    "proven_properties": [
+      {
+        "commit_sha": "20629104",
+        "commit_subject": "fix: guard against negative fee bug in compute_fee",
+        "test_name": "test_prop_20629104",
+        "failed_on_buggy_parent": true,
+        "passed_on_head": true
+      },
+      {
+        "commit_sha": "be47d196",
+        "commit_subject": "fix: prevent ZeroDivisionError crash in average_invoice on empty list",
+        "test_name": "test_prop_be47d196",
+        "failed_on_buggy_parent": true,
+        "passed_on_head": true
+      },
+      {
+        "commit_sha": "b8c9473f",
+        "commit_subject": "fix: off-by-one upper bound bug in clamp_discount",
+        "test_name": "test_prop_b8c9473f",
+        "failed_on_buggy_parent": true,
+        "passed_on_head": true
+      }
+    ]
+  },
+  "invariant_forge": {
+    "ok": true,
+    "target_symbols": [
+      "transfer_cents",
+      "clamp_rate",
+      "apply_coupon",
+      "apply_tier_cap"
+    ],
+    "proven_count": 3,
+    "refuted_count": 1,
+    "unproven_count": 1,
+    "wall_s": 63.049,
+    "sandbox_backend": "macos-seatbelt",
+    "proven": [
+      {
+        "name": "transfer_cents_conservation",
+        "statement": "For all valid inputs where 0 <= amount <= sender, the sum of the returned sender and receiver equals the sum of the input sender and receiver (i.e., total cents are conserved).",
+        "proof_method": "z3_unsat"
+      },
+      {
+        "name": "clamp_rate_idempotency",
+        "statement": "For all rate, lo, hi with lo <= hi, applying clamp_rate twice yields the same result as applying it once: clamp_rate(clamp_rate(rate, lo, hi), lo, hi) == clamp_rate(rate, lo, hi).",
+        "proof_method": "z3_unsat"
+      },
+      {
+        "name": "apply_coupon_bounds",
+        "statement": "For all price_cents >= 0 and 0 <= pct_off <= 100, the result satisfies 0 <= apply_coupon(price_cents, pct_off) <= price_cents.",
+        "proof_method": "z3_unsat"
+      }
+    ],
+    "refuted": [
+      {
+        "name": "transfer_cents_non_negativity",
+        "statement": "If input sender >= 0 and 0 <= amount <= sender, then the returned sender is >= 0 and the returned receiver is >= 0.",
+        "proof_method": "z3_sat_exec_confirmed",
+        "counterexample": "0 -> 0, -1 -> -1, amount=0",
+        "verified_against_real_code": true
+      }
+    ],
+    "unproven": [
+      {
+        "name": "apply_tier_cap_monotonicity_and_boundedness",
+        "statement": "For all score >= 0 and cap >= 0, the result is bounded by 0 <= apply_tier_cap(score, cap) <= cap, and the function is monotonically non-decreasing with respect to score.",
+        "detail": "could not extract model: 'NoneType' object has no attribute 'as_long'"
+      }
+    ]
+  }
+}

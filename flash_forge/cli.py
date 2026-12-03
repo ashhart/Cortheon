@@ -31,6 +31,12 @@ from .evolve import (
     merge_npz_adapters,
 )
 from .flywheel import export_dpo_jsonl, export_sft_jsonl, format_export_summary, harvest_from_results_dir
+from .god_mode import (
+    run_chronicle_forge,
+    run_invariant_forge,
+    run_perf_forge,
+    run_prune_forge,
+)
 from .guard import (
     SUPPORTED_RUNNERS,
     format_guard_report,
@@ -52,7 +58,7 @@ from .skill_loader import SkillPack
 from .spec_verify import solve_spec_verify
 from .think_forge import ThinkForgeTrace
 
-_VERSION = "2.8.0"
+_VERSION = "2.9.0"
 
 _STREAMS_HELP = (
     "Parallel verification streams (2, 4, or 8): "
@@ -229,11 +235,35 @@ def main(argv: Optional[list[str]] = None) -> None:
 
     p_mcp = sub.add_parser(
         "mcp",
-        help="Run zero-dependency stdio MCP server exposing cortheon_verify, cortheon_guard, cortheon_spec_verify, and cortheon_doctor",
+        help="Run zero-dependency stdio MCP server exposing cortheon_verify, cortheon_guard, cortheon_spec_verify, cortheon_discover, cortheon_god, and cortheon_doctor",
     )
     p_mcp.add_argument("--url", default=None, help="Default upstream OpenAI-compatible URL (or set CORTHEON_URL)")
     p_mcp.add_argument("--api-key", default=None)
     p_mcp.add_argument("--model", default=None)
+
+    p_god = sub.add_parser(
+        "god",
+        help="God-Mode Suite: perf (100x speedup racing), prune (safe codebase deletion), chronicle (git bugs -> property tests), invariants (Z3 proofs/counterexamples)",
+    )
+    p_god.add_argument("action", choices=["perf", "prune", "chronicle", "invariants"])
+    p_god.add_argument("--url", default="http://127.0.0.1:8080/v1")
+    p_god.add_argument("--api-key", default=None)
+    p_god.add_argument("--model", default=None)
+    p_god.add_argument("--file", default=None, help="Target Python source file (for `perf` and `invariants`)")
+    p_god.add_argument("--harness", default=None, help="Equivalence + benchmark harness Python file (for `perf`)")
+    p_god.add_argument("--repo", default=".", help="Target git repository (for `prune` and `chronicle`)")
+    p_god.add_argument("--verify", default="pytest -q", help="Verification shell command (for `prune`)")
+    p_god.add_argument("--streams", type=int, default=4, help="Parallel streams (for `perf`)")
+    p_god.add_argument("--trials", type=int, default=5, help="Benchmark timing trials (for `perf`)")
+    p_god.add_argument("--max-commits", type=int, default=8, help="Max historical bug-fix commits to mine (for `chronicle`)")
+    p_god.add_argument("--max-invariants", type=int, default=5, help="Max implicit invariants to prove/refute (for `invariants`)")
+    p_god.add_argument("--no-llm", action="store_true", help="Phase-1 deterministic AST delta-debugging only (for `prune`)")
+    p_god.add_argument("--guard", action="store_true", help="Also run `cortheon guard` adversarial equivalence check (for `prune`)")
+    p_god.add_argument("--apply", action="store_true", help="Apply proven winner back to disk (for `perf` and `prune`)")
+    p_god.add_argument("--out", default=None, help="Write generated output file (e.g. property test suite for `chronicle`)")
+    p_god.add_argument("--thinking", action="store_true", help="Allow reasoning/thinking tokens on hybrid thinking backends")
+    p_god.add_argument("-q", "--quiet", action="store_true")
+    p_god.add_argument("--json", dest="as_json", action="store_true")
 
     p_dpo = sub.add_parser(
         "export-dpo",
@@ -600,6 +630,131 @@ def main(argv: Optional[list[str]] = None) -> None:
             print(json.dumps([b.to_dict() for b in bullets], indent=2))
         else:
             print(format_playbook_table(bullets))
+        return
+
+    if args.cmd == "god":
+        async def _run_god() -> None:
+            _, on_event = make_progress_callback(quiet=args.quiet)
+            if args.action == "perf":
+                if not (args.file and args.harness):
+                    raise SystemExit("`cortheon god perf` requires `--file <module.py>` and `--harness <harness.py>`")
+                base_src = Path(args.file).read_text(encoding="utf-8")
+                harn_src = Path(args.harness).read_text(encoding="utf-8")
+                async with TensorFoldClient(base_url=args.url, api_key=args.api_key, model=args.model) as client:
+                    await client.probe()
+                    res = await run_perf_forge(
+                        client,
+                        base_src,
+                        harn_src,
+                        num_streams=args.streams,
+                        trials=args.trials,
+                        enable_thinking=args.thinking,
+                        on_event=on_event,
+                    )
+                if args.apply and res.ok and res.winner_code:
+                    Path(args.file).write_text(res.winner_code, encoding="utf-8")
+                if args.as_json:
+                    print(json.dumps(res.to_dict(), indent=2))
+                else:
+                    print(
+                        f"[PerfForge] ok={res.ok} speedup={res.speedup:.2f}x "
+                        f"({res.baseline_ms:.3f}ms -> {res.winner_ms:.3f}ms) "
+                        f"winner={res.winner_name} wall={res.wall_s:.2f}s sandbox={res.sandbox_backend}"
+                    )
+                if not res.ok:
+                    sys.exit(1)
+                return
+
+            if args.action == "prune":
+                if args.no_llm:
+                    res = await run_prune_forge(
+                        args.repo,
+                        args.verify,
+                        client=None,
+                        apply_winner=args.apply,
+                        enable_semantic_consolidation=False,
+                        enable_guard_check=False,
+                        on_event=on_event,
+                    )
+                else:
+                    async with TensorFoldClient(base_url=args.url, api_key=args.api_key, model=args.model) as client:
+                        await client.probe()
+                        res = await run_prune_forge(
+                            args.repo,
+                            args.verify,
+                            client=client,
+                            apply_winner=args.apply,
+                            enable_semantic_consolidation=True,
+                            enable_guard_check=args.guard,
+                            enable_thinking=args.thinking,
+                            on_event=on_event,
+                        )
+                if args.as_json:
+                    print(json.dumps(res.to_dict(), indent=2))
+                else:
+                    print(
+                        f"[PruneForge] ok={res.ok} sloc={res.baseline_sloc}->{res.final_sloc} "
+                        f"(-{res.lines_deleted} lines, -{res.reduction_pct:.1f}%) "
+                        f"verify_ok={res.verify_ok} guard_bugs={res.guard_bugs_found} wall={res.wall_s:.2f}s"
+                    )
+                if not res.verify_ok:
+                    sys.exit(1)
+                return
+
+            if args.action == "chronicle":
+                async with TensorFoldClient(base_url=args.url, api_key=args.api_key, model=args.model) as client:
+                    await client.probe()
+                    res = await run_chronicle_forge(
+                        client,
+                        args.repo,
+                        max_commits=args.max_commits,
+                        enable_thinking=args.thinking,
+                        on_event=on_event,
+                    )
+                if args.out and res.combined_test_file:
+                    out_p = Path(args.out)
+                    out_p.parent.mkdir(parents=True, exist_ok=True)
+                    out_p.write_text(res.combined_test_file, encoding="utf-8")
+                if args.as_json:
+                    print(json.dumps(res.to_dict(), indent=2))
+                else:
+                    print(
+                        f"[ChronicleForge] ok={res.ok} dual_proven={len(res.proven_properties)}/{res.commits_scanned} "
+                        f"rejected={len(res.rejected_properties)} wall={res.wall_s:.2f}s"
+                    )
+                    for p in res.proven_properties:
+                        print(f"  + {p.commit_sha[:8]} {p.test_name}: {p.commit_subject}")
+                if not res.ok:
+                    sys.exit(1)
+                return
+
+            if args.action == "invariants":
+                if not args.file:
+                    raise SystemExit("`cortheon god invariants` requires `--file <module.py>`")
+                src = Path(args.file).read_text(encoding="utf-8")
+                async with TensorFoldClient(base_url=args.url, api_key=args.api_key, model=args.model) as client:
+                    await client.probe()
+                    res = await run_invariant_forge(
+                        client,
+                        src,
+                        max_invariants=args.max_invariants,
+                        enable_thinking=args.thinking,
+                        on_event=on_event,
+                    )
+                if args.as_json:
+                    print(json.dumps(res.to_dict(), indent=2))
+                else:
+                    print(
+                        f"[InvariantForge] ok={res.ok} proven={len(res.proven)} "
+                        f"refuted={len(res.refuted)} unproven={len(res.unproven)} wall={res.wall_s:.2f}s"
+                    )
+                    for f in res.proven:
+                        print(f"  [PROVEN]  {f.name}: {f.statement}")
+                    for f in res.refuted:
+                        print(f"  [REFUTED] {f.name}: {f.counterexample}")
+                return
+
+        asyncio.run(_run_god())
         return
 
     if args.cmd == "solve":
