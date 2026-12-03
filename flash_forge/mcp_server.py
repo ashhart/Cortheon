@@ -1296,6 +1296,7 @@ class MCPServer:
             )
 
             action = args["action"]
+            strict_sb = os.environ.get("CORTHEON_STRICT_SANDBOX", "").strip().lower() in ("1", "true", "yes")
             if action == "prune" and args["no_llm"]:
                 rep = await run_prune_forge(
                     args["repo_path"],
@@ -1303,7 +1304,7 @@ class MCPServer:
                     client=None,
                     apply_winner=args["apply"],
                     enable_semantic_consolidation=False,
-                    strict_sandbox=True,
+                    strict_sandbox=strict_sb,
                     on_event=on_event,
                 )
                 return rep.to_dict()
@@ -1335,7 +1336,7 @@ class MCPServer:
                         client=client,
                         apply_winner=args["apply"],
                         enable_semantic_consolidation=True,
-                        strict_sandbox=True,
+                        strict_sandbox=strict_sb,
                         on_event=on_event,
                     )
                     return rep.to_dict()
@@ -1371,7 +1372,7 @@ class MCPServer:
                 enable_chronicle=args["enable_chronicle"],
                 invariants_file=args["invariants_file"],
                 apply=args["apply"],
-                strict_sandbox=True,
+                strict_sandbox=os.environ.get("CORTHEON_STRICT_SANDBOX", "").strip().lower() in ("1", "true", "yes"),
             )
             needs_llm = bool(
                 args["task"]
