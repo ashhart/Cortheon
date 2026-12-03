@@ -1,0 +1,1362 @@
+{
+  "dataset": "livecodebench_v6_hard",
+  "model": "Qwen3.8-Flash-Next-oQ4e-mtp",
+  "hardware": "Apple M5 Max (40-core GPU, 128 GB unified memory, iogpu.wired_limit_mb=0, 524.6 GB/s sustained Metal R+W)",
+  "serving_stack": "oMLX 0.8.0 (Qwen3.8-Flash-Next oQ4e 4-bit + MTP, c=4, CodeForge v8, oracle-free)",
+  "cortheon_commit": "8b06d65",
+  "arms": [
+    "vanilla",
+    "forge"
+  ],
+  "range": {
+    "start": 0,
+    "end": 32
+  },
+  "summary": {
+    "vanilla": {
+      "passed": 19,
+      "total": 32,
+      "accuracy_pct": 59.38,
+      "wilson_ci_95_pct": [
+        42.26,
+        74.48
+      ],
+      "avg_wall_s": 25.38,
+      "avg_llm_calls": 1.0,
+      "avg_prompt_tokens": 650.3,
+      "avg_completion_tokens": 2267.2,
+      "avg_reasoning_tokens": 1455.7,
+      "avg_cached_tokens": 0.0,
+      "avg_total_tokens": 2917.5,
+      "total_wall_s": 812.17,
+      "total_llm_calls": 32,
+      "total_tokens": 93361
+    },
+    "forge": {
+      "passed": 26,
+      "total": 32,
+      "accuracy_pct": 81.25,
+      "wilson_ci_95_pct": [
+        64.69,
+        91.11
+      ],
+      "avg_wall_s": 132.07,
+      "avg_llm_calls": 5.62,
+      "avg_prompt_tokens": 6808.9,
+      "avg_completion_tokens": 11833.0,
+      "avg_reasoning_tokens": 6606.5,
+      "avg_cached_tokens": 309.6,
+      "avg_total_tokens": 18641.9,
+      "total_wall_s": 4226.23,
+      "total_llm_calls": 180,
+      "total_tokens": 596542
+    }
+  },
+  "pairwise": {
+    "forge_vs_vanilla": {
+      "baseline": "vanilla",
+      "treatment": "forge",
+      "n": 32,
+      "baseline_passed": 19,
+      "treatment_passed": 26,
+      "delta_pct": 21.88,
+      "n11": 19,
+      "n01": 7,
+      "n10": 0,
+      "n00": 6,
+      "fixed": 7,
+      "broken": 0,
+      "mcnemar_exact_p": 0.015625,
+      "mcnemar_p_formatted": "0.0156*",
+      "wall_ratio": 5.204,
+      "call_ratio": 5.625,
+      "token_ratio": 6.39
+    }
+  },
+  "results": {
+    "vanilla": [
+      {
+        "arm": "vanilla",
+        "pid": "abc387_f",
+        "title": "Count Arrays",
+        "passed": false,
+        "detail": "WA on case 1/43 (0/43): got='3' exp='6'",
+        "wall_s": 40.55,
+        "finish_reason": "stop",
+        "stats": {
+          "calls": 1,
+          "prompt_tokens": 394,
+          "completion_tokens": 2377,
+          "reasoning_tokens": 1499,
+          "cached_tokens": 0,
+          "total_tokens": 2771
+        }
+      },
+      {
+        "arm": "vanilla",
+        "pid": "abc388_g",
+        "title": "Simultaneous Kagamimochi 2",
+        "passed": true,
+        "detail": "AC 42/42 (985ms)",
+        "wall_s": 25.71,
+        "finish_reason": "stop",
+        "stats": {
+          "calls": 1,
+          "prompt_tokens": 1094,
+          "completion_tokens": 2246,
+          "reasoning_tokens": 1499,
+          "cached_tokens": 0,
+          "total_tokens": 3340
+        }
+      },
+      {
+        "arm": "vanilla",
+        "pid": "abc388_f",
+        "title": "Dangerous Sugoroku",
+        "passed": false,
+        "detail": "WA on case 8/43 (7/43): got='No' exp='Yes'",
+        "wall_s": 31.71,
+        "finish_reason": "stop",
+        "stats": {
+          "calls": 1,
+          "prompt_tokens": 553,
+          "completion_tokens": 2812,
+          "reasoning_tokens": 1499,
+          "cached_tokens": 0,
+          "total_tokens": 3365
+        }
+      },
+      {
+        "arm": "vanilla",
+        "pid": "abc388_e",
+        "title": "Simultaneous Kagamimochi",
+        "passed": true,
+        "detail": "AC 43/43 (706ms)",
+        "wall_s": 10.78,
+        "finish_reason": "stop",
+        "stats": {
+          "calls": 1,
+          "prompt_tokens": 584,
+          "completion_tokens": 1207,
+          "reasoning_tokens": 1029,
+          "cached_tokens": 0,
+          "total_tokens": 1791
+        }
+      },
+      {
+        "arm": "vanilla",
+        "pid": "abc389_g",
+        "title": "Odd Even Graph",
+        "passed": false,
+        "detail": "WA on case 1/43 (0/43): got='0 0 0 0' exp='12 9 3 0'",
+        "wall_s": 35.8,
+        "finish_reason": "stop",
+        "stats": {
+          "calls": 1,
+          "prompt_tokens": 775,
+          "completion_tokens": 3089,
+          "reasoning_tokens": 1499,
+          "cached_tokens": 0,
+          "total_tokens": 3864
+        }
+      },
+      {
+        "arm": "vanilla",
+        "pid": "abc389_f",
+        "title": "Rated Range",
+        "passed": true,
+        "detail": "AC 43/43 (897ms)",
+        "wall_s": 38.04,
+        "finish_reason": "stop",
+        "stats": {
+          "calls": 1,
+          "prompt_tokens": 1150,
+          "completion_tokens": 3265,
+          "reasoning_tokens": 1499,
+          "cached_tokens": 0,
+          "total_tokens": 4415
+        }
+      },
+      {
+        "arm": "vanilla",
+        "pid": "abc389_e",
+        "title": "Square Price",
+        "passed": true,
+        "detail": "AC 42/42 (5783ms)",
+        "wall_s": 21.16,
+        "finish_reason": "stop",
+        "stats": {
+          "calls": 1,
+          "prompt_tokens": 378,
+          "completion_tokens": 1988,
+          "reasoning_tokens": 1499,
+          "cached_tokens": 0,
+          "total_tokens": 2366
+        }
+      },
+      {
+        "arm": "vanilla",
+        "pid": "abc390_e",
+        "title": "Vitamin Balance",
+        "passed": true,
+        "detail": "AC 42/42 (2982ms)",
+        "wall_s": 19.63,
+        "finish_reason": "stop",
+        "stats": {
+          "calls": 1,
+          "prompt_tokens": 616,
+          "completion_tokens": 1886,
+          "reasoning_tokens": 1496,
+          "cached_tokens": 0,
+          "total_tokens": 2502
+        }
+      },
+      {
+        "arm": "vanilla",
+        "pid": "abc390_g",
+        "title": "Permutation Concatenation",
+        "passed": false,
+        "detail": "WA on case 2/43 (1/43): got='271453493' exp='727611652'",
+        "wall_s": 27.14,
+        "finish_reason": "stop",
+        "stats": {
+          "calls": 1,
+          "prompt_tokens": 512,
+          "completion_tokens": 2400,
+          "reasoning_tokens": 1499,
+          "cached_tokens": 0,
+          "total_tokens": 2912
+        }
+      },
+      {
+        "arm": "vanilla",
+        "pid": "abc390_f",
+        "title": "Double Sum 3",
+        "passed": true,
+        "detail": "AC 43/43 (710ms)",
+        "wall_s": 23.93,
+        "finish_reason": "stop",
+        "stats": {
+          "calls": 1,
+          "prompt_tokens": 587,
+          "completion_tokens": 2034,
+          "reasoning_tokens": 1499,
+          "cached_tokens": 0,
+          "total_tokens": 2621
+        }
+      },
+      {
+        "arm": "vanilla",
+        "pid": "abc391_f",
+        "title": "K",
+        "passed": true,
+        "detail": "AC 43/43 (4648ms)",
+        "wall_s": 24.48,
+        "finish_reason": "stop",
+        "stats": {
+          "calls": 1,
+          "prompt_tokens": 1058,
+          "completion_tokens": 1933,
+          "reasoning_tokens": 1499,
+          "cached_tokens": 0,
+          "total_tokens": 2991
+        }
+      },
+      {
+        "arm": "vanilla",
+        "pid": "abc391_e",
+        "title": "Hierarchical Majority Vote",
+        "passed": true,
+        "detail": "AC 42/42 (752ms)",
+        "wall_s": 19.34,
+        "finish_reason": "stop",
+        "stats": {
+          "calls": 1,
+          "prompt_tokens": 625,
+          "completion_tokens": 1854,
+          "reasoning_tokens": 1499,
+          "cached_tokens": 0,
+          "total_tokens": 2479
+        }
+      },
+      {
+        "arm": "vanilla",
+        "pid": "abc391_g",
+        "title": "Many LCS",
+        "passed": true,
+        "detail": "AC 43/43 (1304ms)",
+        "wall_s": 23.17,
+        "finish_reason": "stop",
+        "stats": {
+          "calls": 1,
+          "prompt_tokens": 549,
+          "completion_tokens": 2005,
+          "reasoning_tokens": 1499,
+          "cached_tokens": 0,
+          "total_tokens": 2554
+        }
+      },
+      {
+        "arm": "vanilla",
+        "pid": "abc392_g",
+        "title": "Fine Triplets",
+        "passed": false,
+        "detail": "TLE on case 4/43 (3/43 passed)",
+        "wall_s": 20.21,
+        "finish_reason": "stop",
+        "stats": {
+          "calls": 1,
+          "prompt_tokens": 419,
+          "completion_tokens": 1836,
+          "reasoning_tokens": 1499,
+          "cached_tokens": 0,
+          "total_tokens": 2255
+        }
+      },
+      {
+        "arm": "vanilla",
+        "pid": "abc392_f",
+        "title": "Insert",
+        "passed": false,
+        "detail": "RE on case 17/42 (16/42): IndexError: list assignment index out of range",
+        "wall_s": 22.42,
+        "finish_reason": "stop",
+        "stats": {
+          "calls": 1,
+          "prompt_tokens": 466,
+          "completion_tokens": 2073,
+          "reasoning_tokens": 1497,
+          "cached_tokens": 0,
+          "total_tokens": 2539
+        }
+      },
+      {
+        "arm": "vanilla",
+        "pid": "abc393_f",
+        "title": "Prefix LIS Query",
+        "passed": false,
+        "detail": "WA on case 1/42 (0/42): got='2\\n1\\n3' exp='2\\n1\\n2'",
+        "wall_s": 22.82,
+        "finish_reason": "stop",
+        "stats": {
+          "calls": 1,
+          "prompt_tokens": 637,
+          "completion_tokens": 2029,
+          "reasoning_tokens": 1499,
+          "cached_tokens": 0,
+          "total_tokens": 2666
+        }
+      },
+      {
+        "arm": "vanilla",
+        "pid": "abc393_e",
+        "title": "GCD of Subset",
+        "passed": true,
+        "detail": "AC 43/43 (5050ms)",
+        "wall_s": 20.04,
+        "finish_reason": "stop",
+        "stats": {
+          "calls": 1,
+          "prompt_tokens": 601,
+          "completion_tokens": 2002,
+          "reasoning_tokens": 1499,
+          "cached_tokens": 0,
+          "total_tokens": 2603
+        }
+      },
+      {
+        "arm": "vanilla",
+        "pid": "abc393_d",
+        "title": "Swap to Gather",
+        "passed": true,
+        "detail": "AC 43/43 (706ms)",
+        "wall_s": 12.86,
+        "finish_reason": "stop",
+        "stats": {
+          "calls": 1,
+          "prompt_tokens": 503,
+          "completion_tokens": 1369,
+          "reasoning_tokens": 978,
+          "cached_tokens": 0,
+          "total_tokens": 1872
+        }
+      },
+      {
+        "arm": "vanilla",
+        "pid": "abc394_f",
+        "title": "Alkane",
+        "passed": false,
+        "detail": "WA on case 1/43 (0/43): got='-1' exp='8'",
+        "wall_s": 31.28,
+        "finish_reason": "stop",
+        "stats": {
+          "calls": 1,
+          "prompt_tokens": 563,
+          "completion_tokens": 2703,
+          "reasoning_tokens": 1499,
+          "cached_tokens": 0,
+          "total_tokens": 3266
+        }
+      },
+      {
+        "arm": "vanilla",
+        "pid": "abc394_g",
+        "title": "Dense Buildings",
+        "passed": true,
+        "detail": "AC 41/41 (694ms)",
+        "wall_s": 40.22,
+        "finish_reason": "stop",
+        "stats": {
+          "calls": 1,
+          "prompt_tokens": 1379,
+          "completion_tokens": 3574,
+          "reasoning_tokens": 1499,
+          "cached_tokens": 0,
+          "total_tokens": 4953
+        }
+      },
+      {
+        "arm": "vanilla",
+        "pid": "abc394_e",
+        "title": "Palindromic Shortest Path",
+        "passed": true,
+        "detail": "AC 42/42 (767ms)",
+        "wall_s": 24.03,
+        "finish_reason": "stop",
+        "stats": {
+          "calls": 1,
+          "prompt_tokens": 776,
+          "completion_tokens": 2016,
+          "reasoning_tokens": 1499,
+          "cached_tokens": 0,
+          "total_tokens": 2792
+        }
+      },
+      {
+        "arm": "vanilla",
+        "pid": "abc395_f",
+        "title": "Smooth Occlusion",
+        "passed": true,
+        "detail": "AC 44/44 (858ms)",
+        "wall_s": 32.74,
+        "finish_reason": "stop",
+        "stats": {
+          "calls": 1,
+          "prompt_tokens": 859,
+          "completion_tokens": 3448,
+          "reasoning_tokens": 1499,
+          "cached_tokens": 0,
+          "total_tokens": 4307
+        }
+      },
+      {
+        "arm": "vanilla",
+        "pid": "abc395_e",
+        "title": "Flip Edge",
+        "passed": true,
+        "detail": "AC 44/44 (745ms)",
+        "wall_s": 19.39,
+        "finish_reason": "stop",
+        "stats": {
+          "calls": 1,
+          "prompt_tokens": 931,
+          "completion_tokens": 1963,
+          "reasoning_tokens": 1455,
+          "cached_tokens": 0,
+          "total_tokens": 2894
+        }
+      },
+      {
+        "arm": "vanilla",
+        "pid": "abc396_g",
+        "title": "Flip Row or Col",
+        "passed": true,
+        "detail": "AC 36/36 (3055ms)",
+        "wall_s": 21.0,
+        "finish_reason": "stop",
+        "stats": {
+          "calls": 1,
+          "prompt_tokens": 659,
+          "completion_tokens": 2003,
+          "reasoning_tokens": 1497,
+          "cached_tokens": 0,
+          "total_tokens": 2662
+        }
+      },
+      {
+        "arm": "vanilla",
+        "pid": "abc396_f",
+        "title": "Rotated Inversions",
+        "passed": true,
+        "detail": "AC 43/43 (4824ms)",
+        "wall_s": 32.72,
+        "finish_reason": "stop",
+        "stats": {
+          "calls": 1,
+          "prompt_tokens": 497,
+          "completion_tokens": 3043,
+          "reasoning_tokens": 1499,
+          "cached_tokens": 0,
+          "total_tokens": 3540
+        }
+      },
+      {
+        "arm": "vanilla",
+        "pid": "abc396_e",
+        "title": "Min of Restricted Sum",
+        "passed": false,
+        "detail": "WA on case 6/43 (5/43): got='0 26 6 1 20 1 20 10 16 5' exp='20 26 6 1 20 1 0 10 4 17'",
+        "wall_s": 28.09,
+        "finish_reason": "stop",
+        "stats": {
+          "calls": 1,
+          "prompt_tokens": 805,
+          "completion_tokens": 2431,
+          "reasoning_tokens": 1499,
+          "cached_tokens": 0,
+          "total_tokens": 3236
+        }
+      },
+      {
+        "arm": "vanilla",
+        "pid": "abc397_d",
+        "title": "Cubes",
+        "passed": false,
+        "detail": "WA on case 42/43 (41/43): got='-1' exp='3 0'",
+        "wall_s": 15.37,
+        "finish_reason": "stop",
+        "stats": {
+          "calls": 1,
+          "prompt_tokens": 350,
+          "completion_tokens": 1598,
+          "reasoning_tokens": 1154,
+          "cached_tokens": 0,
+          "total_tokens": 1948
+        }
+      },
+      {
+        "arm": "vanilla",
+        "pid": "abc397_f",
+        "title": "Variety Split Hard",
+        "passed": false,
+        "detail": "WA on case 1/42 (0/42): got='6' exp='5'",
+        "wall_s": 30.9,
+        "finish_reason": "stop",
+        "stats": {
+          "calls": 1,
+          "prompt_tokens": 506,
+          "completion_tokens": 2802,
+          "reasoning_tokens": 1499,
+          "cached_tokens": 0,
+          "total_tokens": 3308
+        }
+      },
+      {
+        "arm": "vanilla",
+        "pid": "abc397_g",
+        "title": "Maximize Distance",
+        "passed": false,
+        "detail": "WA on case 2/43 (1/43): got='3' exp='2'",
+        "wall_s": 25.62,
+        "finish_reason": "stop",
+        "stats": {
+          "calls": 1,
+          "prompt_tokens": 484,
+          "completion_tokens": 2400,
+          "reasoning_tokens": 1499,
+          "cached_tokens": 0,
+          "total_tokens": 2884
+        }
+      },
+      {
+        "arm": "vanilla",
+        "pid": "abc397_e",
+        "title": "Path Decomposition of a Tree",
+        "passed": false,
+        "detail": "WA on case 1/42 (0/42): got='No' exp='Yes'",
+        "wall_s": 26.79,
+        "finish_reason": "stop",
+        "stats": {
+          "calls": 1,
+          "prompt_tokens": 475,
+          "completion_tokens": 2231,
+          "reasoning_tokens": 1499,
+          "cached_tokens": 0,
+          "total_tokens": 2706
+        }
+      },
+      {
+        "arm": "vanilla",
+        "pid": "abc398_f",
+        "title": "ABCBA",
+        "passed": true,
+        "detail": "AC 43/43 (704ms)",
+        "wall_s": 20.39,
+        "finish_reason": "stop",
+        "stats": {
+          "calls": 1,
+          "prompt_tokens": 219,
+          "completion_tokens": 1723,
+          "reasoning_tokens": 1499,
+          "cached_tokens": 0,
+          "total_tokens": 1942
+        }
+      },
+      {
+        "arm": "vanilla",
+        "pid": "abc398_d",
+        "title": "Bonfire",
+        "passed": true,
+        "detail": "AC 43/43 (745ms)",
+        "wall_s": 23.84,
+        "finish_reason": "stop",
+        "stats": {
+          "calls": 1,
+          "prompt_tokens": 805,
+          "completion_tokens": 2212,
+          "reasoning_tokens": 1499,
+          "cached_tokens": 0,
+          "total_tokens": 3017
+        }
+      }
+    ],
+    "forge": [
+      {
+        "arm": "forge",
+        "pid": "abc387_f",
+        "title": "Count Arrays",
+        "passed": true,
+        "detail": "AC 43/43 (2660ms)",
+        "wall_s": 240.33,
+        "stats": {
+          "calls": 7,
+          "prompt_tokens": 7231,
+          "completion_tokens": 22865,
+          "reasoning_tokens": 8725,
+          "cached_tokens": 126,
+          "total_tokens": 30096
+        },
+        "extra": {
+          "routed_mode": "code",
+          "winner": "radically_simple",
+          "wave2": false,
+          "rt_kills": 0,
+          "oracle_tests": 3
+        }
+      },
+      {
+        "arm": "forge",
+        "pid": "abc388_g",
+        "title": "Simultaneous Kagamimochi 2",
+        "passed": true,
+        "detail": "AC 42/42 (924ms)",
+        "wall_s": 85.81,
+        "stats": {
+          "calls": 4,
+          "prompt_tokens": 5546,
+          "completion_tokens": 5861,
+          "reasoning_tokens": 4497,
+          "cached_tokens": 189,
+          "total_tokens": 11407
+        },
+        "extra": {
+          "routed_mode": "code",
+          "winner": "radically_simple",
+          "wave2": false,
+          "rt_kills": 0,
+          "oracle_tests": 2
+        }
+      },
+      {
+        "arm": "forge",
+        "pid": "abc388_f",
+        "title": "Dangerous Sugoroku",
+        "passed": true,
+        "detail": "AC 43/43 (710ms)",
+        "wall_s": 236.99,
+        "stats": {
+          "calls": 7,
+          "prompt_tokens": 8261,
+          "completion_tokens": 24342,
+          "reasoning_tokens": 8993,
+          "cached_tokens": 410,
+          "total_tokens": 32603
+        },
+        "extra": {
+          "routed_mode": "code",
+          "winner": "radically_simple",
+          "wave2": false,
+          "rt_kills": 0,
+          "oracle_tests": 3
+        }
+      },
+      {
+        "arm": "forge",
+        "pid": "abc388_e",
+        "title": "Simultaneous Kagamimochi",
+        "passed": true,
+        "detail": "AC 43/43 (703ms)",
+        "wall_s": 58.3,
+        "stats": {
+          "calls": 4,
+          "prompt_tokens": 3447,
+          "completion_tokens": 4534,
+          "reasoning_tokens": 2887,
+          "cached_tokens": 221,
+          "total_tokens": 7981
+        },
+        "extra": {
+          "routed_mode": "code",
+          "winner": "alt_algorithm",
+          "wave2": false,
+          "rt_kills": 0,
+          "oracle_tests": 3
+        }
+      },
+      {
+        "arm": "forge",
+        "pid": "abc389_g",
+        "title": "Odd Even Graph",
+        "passed": false,
+        "detail": "TLE on case 4/43 (3/43 passed)",
+        "wall_s": 400.93,
+        "stats": {
+          "calls": 11,
+          "prompt_tokens": 25959,
+          "completion_tokens": 41652,
+          "reasoning_tokens": 14988,
+          "cached_tokens": 662,
+          "total_tokens": 67611
+        },
+        "extra": {
+          "routed_mode": "code",
+          "winner": "alt_algorithm",
+          "wave2": true,
+          "rt_kills": 0,
+          "oracle_tests": 3
+        }
+      },
+      {
+        "arm": "forge",
+        "pid": "abc389_f",
+        "title": "Rated Range",
+        "passed": true,
+        "detail": "AC 43/43 (902ms)",
+        "wall_s": 204.29,
+        "stats": {
+          "calls": 5,
+          "prompt_tokens": 7164,
+          "completion_tokens": 14590,
+          "reasoning_tokens": 5996,
+          "cached_tokens": 284,
+          "total_tokens": 21754
+        },
+        "extra": {
+          "routed_mode": "code",
+          "winner": "alt_algorithm",
+          "wave2": false,
+          "rt_kills": 0,
+          "oracle_tests": 3
+        }
+      },
+      {
+        "arm": "forge",
+        "pid": "abc389_e",
+        "title": "Square Price",
+        "passed": true,
+        "detail": "AC 42/42 (2936ms)",
+        "wall_s": 76.7,
+        "stats": {
+          "calls": 4,
+          "prompt_tokens": 2623,
+          "completion_tokens": 5876,
+          "reasoning_tokens": 4496,
+          "cached_tokens": 221,
+          "total_tokens": 8499
+        },
+        "extra": {
+          "routed_mode": "code",
+          "winner": "radically_simple",
+          "wave2": false,
+          "rt_kills": 0,
+          "oracle_tests": 2
+        }
+      },
+      {
+        "arm": "forge",
+        "pid": "abc390_e",
+        "title": "Vitamin Balance",
+        "passed": true,
+        "detail": "AC 42/42 (3045ms)",
+        "wall_s": 74.94,
+        "stats": {
+          "calls": 4,
+          "prompt_tokens": 3589,
+          "completion_tokens": 5497,
+          "reasoning_tokens": 3994,
+          "cached_tokens": 221,
+          "total_tokens": 9086
+        },
+        "extra": {
+          "routed_mode": "code",
+          "winner": "edge_skeptic",
+          "wave2": false,
+          "rt_kills": 0,
+          "oracle_tests": 2
+        }
+      },
+      {
+        "arm": "forge",
+        "pid": "abc390_g",
+        "title": "Permutation Concatenation",
+        "passed": true,
+        "detail": "AC 43/43 (13922ms)",
+        "wall_s": 230.21,
+        "stats": {
+          "calls": 10,
+          "prompt_tokens": 15165,
+          "completion_tokens": 27089,
+          "reasoning_tokens": 13491,
+          "cached_tokens": 599,
+          "total_tokens": 42254
+        },
+        "extra": {
+          "routed_mode": "code",
+          "winner": "alt_algorithm",
+          "wave2": false,
+          "rt_kills": 0,
+          "oracle_tests": 3
+        }
+      },
+      {
+        "arm": "forge",
+        "pid": "abc390_f",
+        "title": "Double Sum 3",
+        "passed": true,
+        "detail": "AC 43/43 (715ms)",
+        "wall_s": 199.13,
+        "stats": {
+          "calls": 10,
+          "prompt_tokens": 13519,
+          "completion_tokens": 19198,
+          "reasoning_tokens": 13491,
+          "cached_tokens": 599,
+          "total_tokens": 32717
+        },
+        "extra": {
+          "routed_mode": "code",
+          "winner": "v8_ce_rewrite",
+          "wave2": true,
+          "rt_kills": 0,
+          "oracle_tests": 3
+        }
+      },
+      {
+        "arm": "forge",
+        "pid": "abc391_f",
+        "title": "K",
+        "passed": true,
+        "detail": "AC 43/43 (4364ms)",
+        "wall_s": 94.93,
+        "stats": {
+          "calls": 4,
+          "prompt_tokens": 5344,
+          "completion_tokens": 6393,
+          "reasoning_tokens": 4184,
+          "cached_tokens": 221,
+          "total_tokens": 11737
+        },
+        "extra": {
+          "routed_mode": "code",
+          "winner": "alt_algorithm",
+          "wave2": false,
+          "rt_kills": 0,
+          "oracle_tests": 3
+        }
+      },
+      {
+        "arm": "forge",
+        "pid": "abc391_e",
+        "title": "Hierarchical Majority Vote",
+        "passed": true,
+        "detail": "AC 42/42 (875ms)",
+        "wall_s": 77.68,
+        "stats": {
+          "calls": 4,
+          "prompt_tokens": 3683,
+          "completion_tokens": 5515,
+          "reasoning_tokens": 4497,
+          "cached_tokens": 221,
+          "total_tokens": 9198
+        },
+        "extra": {
+          "routed_mode": "code",
+          "winner": "radically_simple",
+          "wave2": false,
+          "rt_kills": 0,
+          "oracle_tests": 2
+        }
+      },
+      {
+        "arm": "forge",
+        "pid": "abc391_g",
+        "title": "Many LCS",
+        "passed": true,
+        "detail": "AC 43/43 (2146ms)",
+        "wall_s": 87.06,
+        "stats": {
+          "calls": 4,
+          "prompt_tokens": 3321,
+          "completion_tokens": 6092,
+          "reasoning_tokens": 4497,
+          "cached_tokens": 221,
+          "total_tokens": 9413
+        },
+        "extra": {
+          "routed_mode": "code",
+          "winner": "edge_skeptic",
+          "wave2": false,
+          "rt_kills": 0,
+          "oracle_tests": 3
+        }
+      },
+      {
+        "arm": "forge",
+        "pid": "abc392_g",
+        "title": "Fine Triplets",
+        "passed": false,
+        "detail": "TLE on case 4/43 (3/43 passed)",
+        "wall_s": 61.47,
+        "stats": {
+          "calls": 5,
+          "prompt_tokens": 3508,
+          "completion_tokens": 6016,
+          "reasoning_tokens": 4765,
+          "cached_tokens": 284,
+          "total_tokens": 9524
+        },
+        "extra": {
+          "routed_mode": "code",
+          "winner": "radically_simple",
+          "wave2": false,
+          "rt_kills": 0,
+          "oracle_tests": 3
+        }
+      },
+      {
+        "arm": "forge",
+        "pid": "abc392_f",
+        "title": "Insert",
+        "passed": false,
+        "detail": "RE on case 17/42 (16/42): IndexError: list assignment index out of range",
+        "wall_s": 60.28,
+        "stats": {
+          "calls": 4,
+          "prompt_tokens": 2975,
+          "completion_tokens": 3994,
+          "reasoning_tokens": 2908,
+          "cached_tokens": 221,
+          "total_tokens": 6969
+        },
+        "extra": {
+          "routed_mode": "code",
+          "winner": "radically_simple",
+          "wave2": false,
+          "rt_kills": 0,
+          "oracle_tests": 2
+        }
+      },
+      {
+        "arm": "forge",
+        "pid": "abc393_f",
+        "title": "Prefix LIS Query",
+        "passed": true,
+        "detail": "AC 42/42 (799ms)",
+        "wall_s": 80.21,
+        "stats": {
+          "calls": 5,
+          "prompt_tokens": 4598,
+          "completion_tokens": 7892,
+          "reasoning_tokens": 5994,
+          "cached_tokens": 284,
+          "total_tokens": 12490
+        },
+        "extra": {
+          "routed_mode": "code",
+          "winner": "alt_algorithm",
+          "wave2": false,
+          "rt_kills": 0,
+          "oracle_tests": 2
+        }
+      },
+      {
+        "arm": "forge",
+        "pid": "abc393_e",
+        "title": "GCD of Subset",
+        "passed": true,
+        "detail": "AC 43/43 (4291ms)",
+        "wall_s": 71.64,
+        "stats": {
+          "calls": 4,
+          "prompt_tokens": 3574,
+          "completion_tokens": 4920,
+          "reasoning_tokens": 3758,
+          "cached_tokens": 221,
+          "total_tokens": 8494
+        },
+        "extra": {
+          "routed_mode": "code",
+          "winner": "radically_simple",
+          "wave2": false,
+          "rt_kills": 0,
+          "oracle_tests": 3
+        }
+      },
+      {
+        "arm": "forge",
+        "pid": "abc393_d",
+        "title": "Swap to Gather",
+        "passed": true,
+        "detail": "AC 43/43 (689ms)",
+        "wall_s": 53.22,
+        "stats": {
+          "calls": 4,
+          "prompt_tokens": 3182,
+          "completion_tokens": 4058,
+          "reasoning_tokens": 3217,
+          "cached_tokens": 221,
+          "total_tokens": 7240
+        },
+        "extra": {
+          "routed_mode": "code",
+          "winner": "radically_simple",
+          "wave2": false,
+          "rt_kills": 0,
+          "oracle_tests": 3
+        }
+      },
+      {
+        "arm": "forge",
+        "pid": "abc394_f",
+        "title": "Alkane",
+        "passed": false,
+        "detail": "WA on case 7/43 (6/43): got='11' exp='14'",
+        "wall_s": 237.78,
+        "stats": {
+          "calls": 9,
+          "prompt_tokens": 11895,
+          "completion_tokens": 24626,
+          "reasoning_tokens": 11992,
+          "cached_tokens": 536,
+          "total_tokens": 36521
+        },
+        "extra": {
+          "routed_mode": "code",
+          "winner": "first_principles",
+          "wave2": false,
+          "rt_kills": 0,
+          "oracle_tests": 3
+        }
+      },
+      {
+        "arm": "forge",
+        "pid": "abc394_g",
+        "title": "Dense Buildings",
+        "passed": true,
+        "detail": "AC 41/41 (844ms)",
+        "wall_s": 320.11,
+        "stats": {
+          "calls": 10,
+          "prompt_tokens": 19259,
+          "completion_tokens": 29570,
+          "reasoning_tokens": 13491,
+          "cached_tokens": 473,
+          "total_tokens": 48829
+        },
+        "extra": {
+          "routed_mode": "code",
+          "winner": "first_principles",
+          "wave2": true,
+          "rt_kills": 0,
+          "oracle_tests": 2
+        }
+      },
+      {
+        "arm": "forge",
+        "pid": "abc394_e",
+        "title": "Palindromic Shortest Path",
+        "passed": true,
+        "detail": "AC 42/42 (1545ms)",
+        "wall_s": 84.39,
+        "stats": {
+          "calls": 4,
+          "prompt_tokens": 4229,
+          "completion_tokens": 6042,
+          "reasoning_tokens": 4497,
+          "cached_tokens": 221,
+          "total_tokens": 10271
+        },
+        "extra": {
+          "routed_mode": "code",
+          "winner": "edge_skeptic",
+          "wave2": false,
+          "rt_kills": 0,
+          "oracle_tests": 2
+        }
+      },
+      {
+        "arm": "forge",
+        "pid": "abc395_f",
+        "title": "Smooth Occlusion",
+        "passed": true,
+        "detail": "AC 44/44 (801ms)",
+        "wall_s": 97.13,
+        "stats": {
+          "calls": 4,
+          "prompt_tokens": 4606,
+          "completion_tokens": 7285,
+          "reasoning_tokens": 4496,
+          "cached_tokens": 221,
+          "total_tokens": 11891
+        },
+        "extra": {
+          "routed_mode": "code",
+          "winner": "radically_simple",
+          "wave2": false,
+          "rt_kills": 0,
+          "oracle_tests": 4
+        }
+      },
+      {
+        "arm": "forge",
+        "pid": "abc395_e",
+        "title": "Flip Edge",
+        "passed": true,
+        "detail": "AC 44/44 (724ms)",
+        "wall_s": 82.4,
+        "stats": {
+          "calls": 4,
+          "prompt_tokens": 4849,
+          "completion_tokens": 5932,
+          "reasoning_tokens": 3975,
+          "cached_tokens": 221,
+          "total_tokens": 10781
+        },
+        "extra": {
+          "routed_mode": "code",
+          "winner": "edge_skeptic",
+          "wave2": false,
+          "rt_kills": 0,
+          "oracle_tests": 4
+        }
+      },
+      {
+        "arm": "forge",
+        "pid": "abc396_g",
+        "title": "Flip Row or Col",
+        "passed": true,
+        "detail": "AC 36/36 (3193ms)",
+        "wall_s": 78.39,
+        "stats": {
+          "calls": 4,
+          "prompt_tokens": 3806,
+          "completion_tokens": 5821,
+          "reasoning_tokens": 4497,
+          "cached_tokens": 221,
+          "total_tokens": 9627
+        },
+        "extra": {
+          "routed_mode": "code",
+          "winner": "first_principles",
+          "wave2": false,
+          "rt_kills": 0,
+          "oracle_tests": 3
+        }
+      },
+      {
+        "arm": "forge",
+        "pid": "abc396_f",
+        "title": "Rotated Inversions",
+        "passed": true,
+        "detail": "AC 43/43 (2513ms)",
+        "wall_s": 94.51,
+        "stats": {
+          "calls": 5,
+          "prompt_tokens": 3957,
+          "completion_tokens": 8031,
+          "reasoning_tokens": 5003,
+          "cached_tokens": 284,
+          "total_tokens": 11988
+        },
+        "extra": {
+          "routed_mode": "code",
+          "winner": "first_principles",
+          "wave2": false,
+          "rt_kills": 0,
+          "oracle_tests": 3
+        }
+      },
+      {
+        "arm": "forge",
+        "pid": "abc396_e",
+        "title": "Min of Restricted Sum",
+        "passed": false,
+        "detail": "WA on case 6/43 (5/43): got='16 24 4 3 22 3 4 8 0 21' exp='20 26 6 1 20 1 0 10 4 17'",
+        "wall_s": 97.78,
+        "stats": {
+          "calls": 4,
+          "prompt_tokens": 4403,
+          "completion_tokens": 7392,
+          "reasoning_tokens": 4495,
+          "cached_tokens": 221,
+          "total_tokens": 11795
+        },
+        "extra": {
+          "routed_mode": "code",
+          "winner": "radically_simple",
+          "wave2": false,
+          "rt_kills": 0,
+          "oracle_tests": 3
+        }
+      },
+      {
+        "arm": "forge",
+        "pid": "abc397_d",
+        "title": "Cubes",
+        "passed": false,
+        "detail": "WA on case 42/43 (41/43): got='-1' exp='3 0'",
+        "wall_s": 108.35,
+        "stats": {
+          "calls": 6,
+          "prompt_tokens": 5252,
+          "completion_tokens": 8379,
+          "reasoning_tokens": 6998,
+          "cached_tokens": 347,
+          "total_tokens": 13631
+        },
+        "extra": {
+          "routed_mode": "code",
+          "winner": "alt_algorithm",
+          "wave2": true,
+          "rt_kills": 0,
+          "oracle_tests": 3
+        }
+      },
+      {
+        "arm": "forge",
+        "pid": "abc397_f",
+        "title": "Variety Split Hard",
+        "passed": true,
+        "detail": "AC 42/42 (751ms)",
+        "wall_s": 93.17,
+        "stats": {
+          "calls": 5,
+          "prompt_tokens": 3930,
+          "completion_tokens": 7782,
+          "reasoning_tokens": 5168,
+          "cached_tokens": 284,
+          "total_tokens": 11712
+        },
+        "extra": {
+          "routed_mode": "code",
+          "winner": "alt_algorithm",
+          "wave2": false,
+          "rt_kills": 0,
+          "oracle_tests": 2
+        }
+      },
+      {
+        "arm": "forge",
+        "pid": "abc397_g",
+        "title": "Maximize Distance",
+        "passed": true,
+        "detail": "AC 43/43 (718ms)",
+        "wall_s": 232.36,
+        "stats": {
+          "calls": 10,
+          "prompt_tokens": 13414,
+          "completion_tokens": 26506,
+          "reasoning_tokens": 13490,
+          "cached_tokens": 599,
+          "total_tokens": 39920
+        },
+        "extra": {
+          "routed_mode": "code",
+          "winner": "alt_algorithm",
+          "wave2": false,
+          "rt_kills": 0,
+          "oracle_tests": 3
+        }
+      },
+      {
+        "arm": "forge",
+        "pid": "abc397_e",
+        "title": "Path Decomposition of a Tree",
+        "passed": true,
+        "detail": "AC 42/42 (713ms)",
+        "wall_s": 146.58,
+        "stats": {
+          "calls": 6,
+          "prompt_tokens": 8113,
+          "completion_tokens": 11645,
+          "reasoning_tokens": 7495,
+          "cached_tokens": 347,
+          "total_tokens": 19758
+        },
+        "extra": {
+          "routed_mode": "code",
+          "winner": "v8_ce_surgical",
+          "wave2": true,
+          "rt_kills": 0,
+          "oracle_tests": 2
+        }
+      },
+      {
+        "arm": "forge",
+        "pid": "abc398_f",
+        "title": "ABCBA",
+        "passed": true,
+        "detail": "AC 43/43 (694ms)",
+        "wall_s": 69.07,
+        "stats": {
+          "calls": 4,
+          "prompt_tokens": 2059,
+          "completion_tokens": 5227,
+          "reasoning_tokens": 4436,
+          "cached_tokens": 221,
+          "total_tokens": 7286
+        },
+        "extra": {
+          "routed_mode": "code",
+          "winner": "edge_skeptic",
+          "wave2": false,
+          "rt_kills": 0,
+          "oracle_tests": 3
+        }
+      },
+      {
+        "arm": "forge",
+        "pid": "abc398_d",
+        "title": "Bonfire",
+        "passed": true,
+        "detail": "AC 43/43 (725ms)",
+        "wall_s": 90.09,
+        "stats": {
+          "calls": 5,
+          "prompt_tokens": 5425,
+          "completion_tokens": 8034,
+          "reasoning_tokens": 5996,
+          "cached_tokens": 284,
+          "total_tokens": 13459
+        },
+        "extra": {
+          "routed_mode": "code",
+          "winner": "radically_simple",
+          "wave2": false,
+          "rt_kills": 0,
+          "oracle_tests": 3
+        }
+      }
+    ]
+  }
+}

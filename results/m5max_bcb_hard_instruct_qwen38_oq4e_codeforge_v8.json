@@ -1,0 +1,963 @@
+{
+  "dataset": "bigcode/bigcodebench-hard v0.1.4 (instruct)",
+  "model": "Qwen3.8-Flash-Next-oQ4e-mtp",
+  "hardware": "Apple M5 Max (40-core GPU, 128 GB unified memory, iogpu.wired_limit_mb=0, 524.6 GB/s sustained Metal R+W)",
+  "serving_stack": "oMLX 0.8.0 (Qwen3.8-Flash-Next oQ4e 4-bit + MTP, c=4, CodeForge v8, oracle-free)",
+  "cortheon_commit": "8b06d65",
+  "arms": [
+    "vanilla",
+    "forge"
+  ],
+  "range": {
+    "start": 0,
+    "end": 30
+  },
+  "summary": {
+    "vanilla": {
+      "passed": 7,
+      "total": 30,
+      "accuracy_pct": 23.33,
+      "wilson_ci_95_pct": [
+        11.79,
+        40.93
+      ],
+      "avg_wall_s": 39.05,
+      "avg_completion_tokens": 1151.4
+    },
+    "forge": {
+      "passed": 9,
+      "total": 30,
+      "accuracy_pct": 30.0,
+      "wilson_ci_95_pct": [
+        16.66,
+        47.88
+      ],
+      "avg_wall_s": 97.0,
+      "avg_llm_calls": 12.47,
+      "avg_total_tokens": 19651.3
+    }
+  },
+  "pairwise": {
+    "forge_vs_vanilla": {
+      "baseline": "vanilla",
+      "treatment": "forge",
+      "n": 30,
+      "baseline_passed": 7,
+      "treatment_passed": 9,
+      "delta_pct": 6.67,
+      "n11": 7,
+      "n01": 2,
+      "n10": 0,
+      "n00": 21,
+      "mcnemar_exact_p": 0.5,
+      "mcnemar_p_formatted": "0.5000",
+      "wall_ratio": 2.484
+    }
+  },
+  "results": {
+    "vanilla": [
+      {
+        "arm": "vanilla_budgeted",
+        "pid": "BigCodeBench_13",
+        "passed": false,
+        "detail": "FAIL: FAILED (errors=1)",
+        "wall_s": 62.49,
+        "finish_reason": "stop",
+        "completion_tokens": 1245
+      },
+      {
+        "arm": "vanilla_budgeted",
+        "pid": "BigCodeBench_15",
+        "passed": false,
+        "detail": "FAIL: FAILED (failures=1)",
+        "wall_s": 71.23,
+        "finish_reason": "stop",
+        "completion_tokens": 1597
+      },
+      {
+        "arm": "vanilla_budgeted",
+        "pid": "BigCodeBench_19",
+        "passed": true,
+        "detail": "PASS (73ms)",
+        "wall_s": 53.81,
+        "finish_reason": "stop",
+        "completion_tokens": 1051
+      },
+      {
+        "arm": "vanilla_budgeted",
+        "pid": "BigCodeBench_147",
+        "passed": false,
+        "detail": "FAIL: FAILED (failures=1)",
+        "wall_s": 57.32,
+        "finish_reason": "stop",
+        "completion_tokens": 1163
+      },
+      {
+        "arm": "vanilla_budgeted",
+        "pid": "BigCodeBench_310",
+        "passed": false,
+        "detail": "FAIL: FAILED (failures=1)",
+        "wall_s": 38.21,
+        "finish_reason": "stop",
+        "completion_tokens": 1219
+      },
+      {
+        "arm": "vanilla_budgeted",
+        "pid": "BigCodeBench_324",
+        "passed": false,
+        "detail": "FAIL: FAILED (failures=3)",
+        "wall_s": 30.99,
+        "finish_reason": "stop",
+        "completion_tokens": 961
+      },
+      {
+        "arm": "vanilla_budgeted",
+        "pid": "BigCodeBench_326",
+        "passed": false,
+        "detail": "FAIL: FAILED (failures=3)",
+        "wall_s": 38.31,
+        "finish_reason": "stop",
+        "completion_tokens": 1246
+      },
+      {
+        "arm": "vanilla_budgeted",
+        "pid": "BigCodeBench_346",
+        "passed": false,
+        "detail": "FAIL: FAILED (errors=1)",
+        "wall_s": 31.73,
+        "finish_reason": "stop",
+        "completion_tokens": 1023
+      },
+      {
+        "arm": "vanilla_budgeted",
+        "pid": "BigCodeBench_368",
+        "passed": false,
+        "detail": "FAIL: FAILED (errors=1)",
+        "wall_s": 18.63,
+        "finish_reason": "stop",
+        "completion_tokens": 544
+      },
+      {
+        "arm": "vanilla_budgeted",
+        "pid": "BigCodeBench_454",
+        "passed": false,
+        "detail": "FAIL: FAILED (failures=1, errors=1)",
+        "wall_s": 33.83,
+        "finish_reason": "stop",
+        "completion_tokens": 1028
+      },
+      {
+        "arm": "vanilla_budgeted",
+        "pid": "BigCodeBench_592",
+        "passed": true,
+        "detail": "PASS (54ms)",
+        "wall_s": 41.8,
+        "finish_reason": "stop",
+        "completion_tokens": 1310
+      },
+      {
+        "arm": "vanilla_budgeted",
+        "pid": "BigCodeBench_594",
+        "passed": false,
+        "detail": "FAIL: FAILED (failures=2, errors=2)",
+        "wall_s": 35.26,
+        "finish_reason": "stop",
+        "completion_tokens": 1106
+      },
+      {
+        "arm": "vanilla_budgeted",
+        "pid": "BigCodeBench_720",
+        "passed": false,
+        "detail": "FAIL: FAILED (failures=1, errors=8)",
+        "wall_s": 29.11,
+        "finish_reason": "stop",
+        "completion_tokens": 957
+      },
+      {
+        "arm": "vanilla_budgeted",
+        "pid": "BigCodeBench_763",
+        "passed": false,
+        "detail": "FAIL: FAILED (errors=5)",
+        "wall_s": 23.68,
+        "finish_reason": "stop",
+        "completion_tokens": 764
+      },
+      {
+        "arm": "vanilla_budgeted",
+        "pid": "BigCodeBench_765",
+        "passed": false,
+        "detail": "FAIL: FAILED (failures=3)",
+        "wall_s": 28.91,
+        "finish_reason": "stop",
+        "completion_tokens": 967
+      },
+      {
+        "arm": "vanilla_budgeted",
+        "pid": "BigCodeBench_771",
+        "passed": false,
+        "detail": "FAIL: FAILED (failures=3)",
+        "wall_s": 37.0,
+        "finish_reason": "stop",
+        "completion_tokens": 1218
+      },
+      {
+        "arm": "vanilla_budgeted",
+        "pid": "BigCodeBench_777",
+        "passed": false,
+        "detail": "FAIL: FAILED (failures=4)",
+        "wall_s": 49.09,
+        "finish_reason": "stop",
+        "completion_tokens": 1548
+      },
+      {
+        "arm": "vanilla_budgeted",
+        "pid": "BigCodeBench_785",
+        "passed": false,
+        "detail": "FAIL: FAILED (errors=10)",
+        "wall_s": 34.03,
+        "finish_reason": "stop",
+        "completion_tokens": 1130
+      },
+      {
+        "arm": "vanilla_budgeted",
+        "pid": "BigCodeBench_800",
+        "passed": false,
+        "detail": "FAIL: FAILED (errors=5)",
+        "wall_s": 23.99,
+        "finish_reason": "stop",
+        "completion_tokens": 775
+      },
+      {
+        "arm": "vanilla_budgeted",
+        "pid": "BigCodeBench_854",
+        "passed": true,
+        "detail": "PASS (53ms)",
+        "wall_s": 42.06,
+        "finish_reason": "stop",
+        "completion_tokens": 1284
+      },
+      {
+        "arm": "vanilla_budgeted",
+        "pid": "BigCodeBench_857",
+        "passed": false,
+        "detail": "FAIL: FAILED (failures=1)",
+        "wall_s": 44.45,
+        "finish_reason": "stop",
+        "completion_tokens": 1375
+      },
+      {
+        "arm": "vanilla_budgeted",
+        "pid": "BigCodeBench_906",
+        "passed": true,
+        "detail": "PASS (57ms)",
+        "wall_s": 41.5,
+        "finish_reason": "stop",
+        "completion_tokens": 1328
+      },
+      {
+        "arm": "vanilla_budgeted",
+        "pid": "BigCodeBench_928",
+        "passed": true,
+        "detail": "PASS (52ms)",
+        "wall_s": 20.85,
+        "finish_reason": "stop",
+        "completion_tokens": 681
+      },
+      {
+        "arm": "vanilla_budgeted",
+        "pid": "BigCodeBench_963",
+        "passed": false,
+        "detail": "FAIL: FAILED (failures=2)",
+        "wall_s": 36.39,
+        "finish_reason": "stop",
+        "completion_tokens": 1183
+      },
+      {
+        "arm": "vanilla_budgeted",
+        "pid": "BigCodeBench_988",
+        "passed": false,
+        "detail": "FAIL: FAILED (errors=9)",
+        "wall_s": 54.11,
+        "finish_reason": "stop",
+        "completion_tokens": 1772
+      },
+      {
+        "arm": "vanilla_budgeted",
+        "pid": "BigCodeBench_990",
+        "passed": true,
+        "detail": "PASS (57ms)",
+        "wall_s": 59.68,
+        "finish_reason": "stop",
+        "completion_tokens": 1942
+      },
+      {
+        "arm": "vanilla_budgeted",
+        "pid": "BigCodeBench_998",
+        "passed": false,
+        "detail": "FAIL: FAILED (failures=1)",
+        "wall_s": 30.16,
+        "finish_reason": "stop",
+        "completion_tokens": 1011
+      },
+      {
+        "arm": "vanilla_budgeted",
+        "pid": "BigCodeBench_999",
+        "passed": true,
+        "detail": "PASS (83ms)",
+        "wall_s": 35.13,
+        "finish_reason": "stop",
+        "completion_tokens": 1121
+      },
+      {
+        "arm": "vanilla_budgeted",
+        "pid": "BigCodeBench_1039",
+        "passed": false,
+        "detail": "FAIL: FAILED (failures=3)",
+        "wall_s": 46.81,
+        "finish_reason": "stop",
+        "completion_tokens": 1174
+      },
+      {
+        "arm": "vanilla_budgeted",
+        "pid": "BigCodeBench_1042",
+        "passed": false,
+        "detail": "TIMEOUT (15.0s)",
+        "wall_s": 21.06,
+        "finish_reason": "stop",
+        "completion_tokens": 819
+      }
+    ],
+    "forge": [
+      {
+        "arm": "flash_forge",
+        "pid": "BigCodeBench_13",
+        "passed": false,
+        "detail": "FAIL: FAILED (errors=1)",
+        "wall_s": 90.94,
+        "stats": {
+          "calls": 10,
+          "prompt_tokens": 7656,
+          "completion_tokens": 9871,
+          "reasoning_tokens": 6175,
+          "cached_tokens": 189
+        },
+        "extra": {
+          "routed_mode": "code",
+          "routed_match": true,
+          "winner": "w2_surgical_fix",
+          "redteam_kills": 0,
+          "wave2": true
+        }
+      },
+      {
+        "arm": "flash_forge",
+        "pid": "BigCodeBench_15",
+        "passed": false,
+        "detail": "FAIL: FAILED (failures=1)",
+        "wall_s": 61.39,
+        "stats": {
+          "calls": 7,
+          "prompt_tokens": 3693,
+          "completion_tokens": 7157,
+          "reasoning_tokens": 4627,
+          "cached_tokens": 252
+        },
+        "extra": {
+          "routed_mode": "code",
+          "routed_match": true,
+          "winner": "radically_simple",
+          "redteam_kills": 0,
+          "wave2": false
+        }
+      },
+      {
+        "arm": "flash_forge",
+        "pid": "BigCodeBench_19",
+        "passed": true,
+        "detail": "PASS (54ms)",
+        "wall_s": 40.57,
+        "stats": {
+          "calls": 7,
+          "prompt_tokens": 3064,
+          "completion_tokens": 4672,
+          "reasoning_tokens": 2902,
+          "cached_tokens": 284
+        },
+        "extra": {
+          "routed_mode": "code",
+          "routed_match": true,
+          "winner": "edge_skeptic",
+          "redteam_kills": 0,
+          "wave2": false
+        }
+      },
+      {
+        "arm": "flash_forge",
+        "pid": "BigCodeBench_147",
+        "passed": true,
+        "detail": "PASS (79ms)",
+        "wall_s": 88.93,
+        "stats": {
+          "calls": 10,
+          "prompt_tokens": 5164,
+          "completion_tokens": 9543,
+          "reasoning_tokens": 7239,
+          "cached_tokens": 547
+        },
+        "extra": {
+          "routed_mode": "code",
+          "routed_match": true,
+          "winner": "first_principles",
+          "redteam_kills": 0,
+          "wave2": true
+        }
+      },
+      {
+        "arm": "flash_forge",
+        "pid": "BigCodeBench_310",
+        "passed": false,
+        "detail": "FAIL: FAILED (failures=1)",
+        "wall_s": 79.21,
+        "stats": {
+          "calls": 10,
+          "prompt_tokens": 5931,
+          "completion_tokens": 8774,
+          "reasoning_tokens": 4649,
+          "cached_tokens": 547
+        },
+        "extra": {
+          "routed_mode": "code",
+          "routed_match": true,
+          "winner": "w3_surgical_fix",
+          "redteam_kills": 0,
+          "wave2": true
+        }
+      },
+      {
+        "arm": "flash_forge",
+        "pid": "BigCodeBench_324",
+        "passed": false,
+        "detail": "FAIL: FAILED (failures=3)",
+        "wall_s": 68.63,
+        "stats": {
+          "calls": 10,
+          "prompt_tokens": 4597,
+          "completion_tokens": 7246,
+          "reasoning_tokens": 5209,
+          "cached_tokens": 547
+        },
+        "extra": {
+          "routed_mode": "code",
+          "routed_match": true,
+          "winner": "w2_radically_simple",
+          "redteam_kills": 0,
+          "wave2": true
+        }
+      },
+      {
+        "arm": "flash_forge",
+        "pid": "BigCodeBench_326",
+        "passed": false,
+        "detail": "FAIL: FAILED (failures=3)",
+        "wall_s": 50.85,
+        "stats": {
+          "calls": 7,
+          "prompt_tokens": 2872,
+          "completion_tokens": 5987,
+          "reasoning_tokens": 4326,
+          "cached_tokens": 284
+        },
+        "extra": {
+          "routed_mode": "code",
+          "routed_match": true,
+          "winner": "radically_simple",
+          "redteam_kills": 0,
+          "wave2": false
+        }
+      },
+      {
+        "arm": "flash_forge",
+        "pid": "BigCodeBench_346",
+        "passed": false,
+        "detail": "FAIL: FAILED (errors=1)",
+        "wall_s": 75.13,
+        "stats": {
+          "calls": 10,
+          "prompt_tokens": 5200,
+          "completion_tokens": 8292,
+          "reasoning_tokens": 6261,
+          "cached_tokens": 547
+        },
+        "extra": {
+          "routed_mode": "code",
+          "routed_match": true,
+          "winner": "w3_fresh_alt",
+          "redteam_kills": 0,
+          "wave2": true
+        }
+      },
+      {
+        "arm": "flash_forge",
+        "pid": "BigCodeBench_368",
+        "passed": false,
+        "detail": "FAIL: FAILED (errors=1)",
+        "wall_s": 67.69,
+        "stats": {
+          "calls": 10,
+          "prompt_tokens": 4852,
+          "completion_tokens": 6973,
+          "reasoning_tokens": 4779,
+          "cached_tokens": 547
+        },
+        "extra": {
+          "routed_mode": "code",
+          "routed_match": true,
+          "winner": "w2_clean_rewrite",
+          "redteam_kills": 0,
+          "wave2": true
+        }
+      },
+      {
+        "arm": "flash_forge",
+        "pid": "BigCodeBench_454",
+        "passed": false,
+        "detail": "FAIL: FAILED (failures=1)",
+        "wall_s": 87.94,
+        "stats": {
+          "calls": 10,
+          "prompt_tokens": 5575,
+          "completion_tokens": 9249,
+          "reasoning_tokens": 6328,
+          "cached_tokens": 547
+        },
+        "extra": {
+          "routed_mode": "code",
+          "routed_match": true,
+          "winner": "w2_radically_simple",
+          "redteam_kills": 0,
+          "wave2": true
+        }
+      },
+      {
+        "arm": "flash_forge",
+        "pid": "BigCodeBench_592",
+        "passed": true,
+        "detail": "PASS (50ms)",
+        "wall_s": 47.01,
+        "stats": {
+          "calls": 7,
+          "prompt_tokens": 3295,
+          "completion_tokens": 5283,
+          "reasoning_tokens": 3426,
+          "cached_tokens": 284
+        },
+        "extra": {
+          "routed_mode": "code",
+          "routed_match": true,
+          "winner": "first_principles",
+          "redteam_kills": 0,
+          "wave2": false
+        }
+      },
+      {
+        "arm": "flash_forge",
+        "pid": "BigCodeBench_594",
+        "passed": false,
+        "detail": "FAIL: FAILED (failures=2, errors=2)",
+        "wall_s": 200.6,
+        "stats": {
+          "calls": 27,
+          "prompt_tokens": 24857,
+          "completion_tokens": 23569,
+          "reasoning_tokens": 17187,
+          "cached_tokens": 6565
+        },
+        "extra": {
+          "routed_mode": "code",
+          "routed_match": true,
+          "winner": "w2_clean_rewrite",
+          "redteam_kills": 0,
+          "wave2": true
+        }
+      },
+      {
+        "arm": "flash_forge",
+        "pid": "BigCodeBench_720",
+        "passed": false,
+        "detail": "FAIL: FAILED (failures=1, errors=8)",
+        "wall_s": 41.52,
+        "stats": {
+          "calls": 7,
+          "prompt_tokens": 3016,
+          "completion_tokens": 4361,
+          "reasoning_tokens": 2618,
+          "cached_tokens": 410
+        },
+        "extra": {
+          "routed_mode": "code",
+          "routed_match": true,
+          "winner": "edge_skeptic",
+          "redteam_kills": 0,
+          "wave2": false
+        }
+      },
+      {
+        "arm": "flash_forge",
+        "pid": "BigCodeBench_763",
+        "passed": false,
+        "detail": "FAIL: FAILED (errors=5)",
+        "wall_s": 100.75,
+        "stats": {
+          "calls": 16,
+          "prompt_tokens": 11348,
+          "completion_tokens": 11135,
+          "reasoning_tokens": 6549,
+          "cached_tokens": 1014
+        },
+        "extra": {
+          "routed_mode": "code",
+          "routed_match": true,
+          "winner": "radically_simple",
+          "redteam_kills": 0,
+          "wave2": false
+        }
+      },
+      {
+        "arm": "flash_forge",
+        "pid": "BigCodeBench_765",
+        "passed": false,
+        "detail": "FAIL: FAILED (failures=3)",
+        "wall_s": 192.81,
+        "stats": {
+          "calls": 25,
+          "prompt_tokens": 19059,
+          "completion_tokens": 22460,
+          "reasoning_tokens": 17321,
+          "cached_tokens": 6439
+        },
+        "extra": {
+          "routed_mode": "code",
+          "routed_match": true,
+          "winner": "w2_radically_simple",
+          "redteam_kills": 0,
+          "wave2": true
+        }
+      },
+      {
+        "arm": "flash_forge",
+        "pid": "BigCodeBench_771",
+        "passed": false,
+        "detail": "FAIL: FAILED (failures=3)",
+        "wall_s": 131.45,
+        "stats": {
+          "calls": 18,
+          "prompt_tokens": 13165,
+          "completion_tokens": 14606,
+          "reasoning_tokens": 10311,
+          "cached_tokens": 1199
+        },
+        "extra": {
+          "routed_mode": "code",
+          "routed_match": true,
+          "winner": "radically_simple",
+          "redteam_kills": 0,
+          "wave2": false
+        }
+      },
+      {
+        "arm": "flash_forge",
+        "pid": "BigCodeBench_777",
+        "passed": true,
+        "detail": "PASS (62ms)",
+        "wall_s": 111.54,
+        "stats": {
+          "calls": 10,
+          "prompt_tokens": 4981,
+          "completion_tokens": 12509,
+          "reasoning_tokens": 10509,
+          "cached_tokens": 473
+        },
+        "extra": {
+          "routed_mode": "code",
+          "routed_match": true,
+          "winner": "radically_simple",
+          "redteam_kills": 0,
+          "wave2": true
+        }
+      },
+      {
+        "arm": "flash_forge",
+        "pid": "BigCodeBench_785",
+        "passed": false,
+        "detail": "FAIL: FAILED (failures=2, errors=5)",
+        "wall_s": 166.6,
+        "stats": {
+          "calls": 24,
+          "prompt_tokens": 26100,
+          "completion_tokens": 19107,
+          "reasoning_tokens": 15092,
+          "cached_tokens": 1213
+        },
+        "extra": {
+          "routed_mode": "code",
+          "routed_match": true,
+          "winner": "w2_surgical_fix",
+          "redteam_kills": 0,
+          "wave2": true
+        }
+      },
+      {
+        "arm": "flash_forge",
+        "pid": "BigCodeBench_800",
+        "passed": false,
+        "detail": "FAIL: FAILED (errors=5)",
+        "wall_s": 107.78,
+        "stats": {
+          "calls": 16,
+          "prompt_tokens": 12372,
+          "completion_tokens": 11611,
+          "reasoning_tokens": 7198,
+          "cached_tokens": 1014
+        },
+        "extra": {
+          "routed_mode": "code",
+          "routed_match": true,
+          "winner": "radically_simple",
+          "redteam_kills": 0,
+          "wave2": false
+        }
+      },
+      {
+        "arm": "flash_forge",
+        "pid": "BigCodeBench_854",
+        "passed": true,
+        "detail": "PASS (40ms)",
+        "wall_s": 84.5,
+        "stats": {
+          "calls": 10,
+          "prompt_tokens": 5886,
+          "completion_tokens": 9313,
+          "reasoning_tokens": 7576,
+          "cached_tokens": 473
+        },
+        "extra": {
+          "routed_mode": "code",
+          "routed_match": true,
+          "winner": "edge_skeptic",
+          "redteam_kills": 0,
+          "wave2": true
+        }
+      },
+      {
+        "arm": "flash_forge",
+        "pid": "BigCodeBench_857",
+        "passed": false,
+        "detail": "FAIL: FAILED (failures=1)",
+        "wall_s": 93.5,
+        "stats": {
+          "calls": 12,
+          "prompt_tokens": 7588,
+          "completion_tokens": 10120,
+          "reasoning_tokens": 6222,
+          "cached_tokens": 765
+        },
+        "extra": {
+          "routed_mode": "code",
+          "routed_match": true,
+          "winner": "first_principles",
+          "redteam_kills": 0,
+          "wave2": false
+        }
+      },
+      {
+        "arm": "flash_forge",
+        "pid": "BigCodeBench_906",
+        "passed": true,
+        "detail": "PASS (48ms)",
+        "wall_s": 101.31,
+        "stats": {
+          "calls": 10,
+          "prompt_tokens": 5041,
+          "completion_tokens": 11099,
+          "reasoning_tokens": 8346,
+          "cached_tokens": 547
+        },
+        "extra": {
+          "routed_mode": "code",
+          "routed_match": true,
+          "winner": "w3_fresh_alt",
+          "redteam_kills": 0,
+          "wave2": true
+        }
+      },
+      {
+        "arm": "flash_forge",
+        "pid": "BigCodeBench_928",
+        "passed": true,
+        "detail": "PASS (42ms)",
+        "wall_s": 87.3,
+        "stats": {
+          "calls": 12,
+          "prompt_tokens": 5910,
+          "completion_tokens": 9574,
+          "reasoning_tokens": 7474,
+          "cached_tokens": 765
+        },
+        "extra": {
+          "routed_mode": "code",
+          "routed_match": true,
+          "winner": "first_principles",
+          "redteam_kills": 0,
+          "wave2": false
+        }
+      },
+      {
+        "arm": "flash_forge",
+        "pid": "BigCodeBench_963",
+        "passed": false,
+        "detail": "FAIL: FAILED (failures=2)",
+        "wall_s": 58.25,
+        "stats": {
+          "calls": 7,
+          "prompt_tokens": 3301,
+          "completion_tokens": 6496,
+          "reasoning_tokens": 4160,
+          "cached_tokens": 284
+        },
+        "extra": {
+          "routed_mode": "code",
+          "routed_match": true,
+          "winner": "edge_skeptic",
+          "redteam_kills": 0,
+          "wave2": false
+        }
+      },
+      {
+        "arm": "flash_forge",
+        "pid": "BigCodeBench_988",
+        "passed": false,
+        "detail": "FAIL: FAILED (failures=3, errors=7)",
+        "wall_s": 107.19,
+        "stats": {
+          "calls": 10,
+          "prompt_tokens": 5729,
+          "completion_tokens": 12049,
+          "reasoning_tokens": 9115,
+          "cached_tokens": 473
+        },
+        "extra": {
+          "routed_mode": "code",
+          "routed_match": true,
+          "winner": "w3_surgical_fix",
+          "redteam_kills": 0,
+          "wave2": true
+        }
+      },
+      {
+        "arm": "flash_forge",
+        "pid": "BigCodeBench_990",
+        "passed": true,
+        "detail": "PASS (42ms)",
+        "wall_s": 97.62,
+        "stats": {
+          "calls": 10,
+          "prompt_tokens": 7534,
+          "completion_tokens": 10773,
+          "reasoning_tokens": 8099,
+          "cached_tokens": 547
+        },
+        "extra": {
+          "routed_mode": "code",
+          "routed_match": true,
+          "winner": "w3_surgical_fix",
+          "redteam_kills": 0,
+          "wave2": true
+        }
+      },
+      {
+        "arm": "flash_forge",
+        "pid": "BigCodeBench_998",
+        "passed": false,
+        "detail": "FAIL: FAILED (failures=1)",
+        "wall_s": 45.88,
+        "stats": {
+          "calls": 7,
+          "prompt_tokens": 3756,
+          "completion_tokens": 5627,
+          "reasoning_tokens": 3059,
+          "cached_tokens": 410
+        },
+        "extra": {
+          "routed_mode": "code",
+          "routed_match": true,
+          "winner": "radically_simple",
+          "redteam_kills": 0,
+          "wave2": false
+        }
+      },
+      {
+        "arm": "flash_forge",
+        "pid": "BigCodeBench_999",
+        "passed": true,
+        "detail": "PASS (73ms)",
+        "wall_s": 223.13,
+        "stats": {
+          "calls": 25,
+          "prompt_tokens": 26481,
+          "completion_tokens": 23993,
+          "reasoning_tokens": 18091,
+          "cached_tokens": 3161
+        },
+        "extra": {
+          "routed_mode": "code",
+          "routed_match": true,
+          "winner": "first_principles",
+          "redteam_kills": 2,
+          "wave2": true
+        }
+      },
+      {
+        "arm": "flash_forge",
+        "pid": "BigCodeBench_1039",
+        "passed": false,
+        "detail": "FAIL: FAILED (failures=5)",
+        "wall_s": 135.58,
+        "stats": {
+          "calls": 20,
+          "prompt_tokens": 22123,
+          "completion_tokens": 15138,
+          "reasoning_tokens": 11260,
+          "cached_tokens": 1213
+        },
+        "extra": {
+          "routed_mode": "code",
+          "routed_match": true,
+          "winner": "w2_radically_simple",
+          "redteam_kills": 0,
+          "wave2": true
+        }
+      },
+      {
+        "arm": "flash_forge",
+        "pid": "BigCodeBench_1042",
+        "passed": false,
+        "detail": "TIMEOUT (15.0s)",
+        "wall_s": 64.52,
+        "stats": {
+          "calls": 10,
+          "prompt_tokens": 5628,
+          "completion_tokens": 7179,
+          "reasoning_tokens": 4501,
+          "cached_tokens": 473
+        },
+        "extra": {
+          "routed_mode": "code",
+          "routed_match": true,
+          "winner": "w2_clean_rewrite",
+          "redteam_kills": 0,
+          "wave2": true
+        }
+      }
+    ]
+  }
+}

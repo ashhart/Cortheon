@@ -176,6 +176,26 @@ Whenever Cortheon's Wave-1 executable Python/SymPy/Z3 scripts reached consensus 
 
 ---
 
+## 6. Independent Community Benchmarks — Apple M5 Max (40-Core, 128 GB)
+
+Independent end-to-end validation on a single **Apple M5 Max laptop (40-core GPU, 128 GB unified memory, default `iogpu.wired_limit_mb=0`, `524.6 GB/s` sustained Metal R+W)** running unmodified `Cortheon` (`@8b06d65`, macOS Seatbelt sandbox verified via `cortheon doctor`) across **5 official public benchmark runs** (122 paired Vanilla vs. Cortheon problems + 30-problem dual-server `SpecVerify`; see [`#19`](https://github.com/ashhart/Cortheon/issues/19)):
+
+| Benchmark | Model & Serving Stack (M5 Max 128 GB) | Arm | Vanilla `[95% Wilson CI]` | **Cortheon** `[95% Wilson CI]` | Paired (`+fix/−brk`, Exact McNemar `p`) | Avg Wall (V → C) | Avg Calls | Result JSON |
+|---|---|---|---:|---:|---|---:|---:|---|
+| **`MathArena/aime_2025`** *(30/30)* | `Qwen3.8-Flash-Next oQ4e` (4-bit + MTP, `oMLX 0.8.0`, `c=4`) | `ReasonForge v5` | `14/30` (46.7%) `[30.2, 63.9]` | **`30/30` (100.0%)** `[88.7, 100.0]` | **`+16 / −0`** (`p=3.05e-05***`) | `23.2s → 137.1s` | `4.63` | [json](results/m5max_aime2025_qwen38_oq4e_reasonforge_v5.json) |
+| **`MathArena/aime_2025`** *(30/30)* | **SpecVerify:** `Inkling-2-Mini EXL3` (9.4 GiB, `TensorFold`, `c=4`) → `Qwen3.8-Flash-Next oQ4e` (`oMLX 0.8.0`, `c=4`, `--memory-guard aggressive`) | `SpecVerify` | — | **`29/30` (96.7%)** `[83.3, 99.4]` | **`14/30` accepts (`14/14 = 100.0%` prec)** | **`9.13s` accept** / `161.1s` avg | `2.73` D / `4.03` V | [json](results/m5max_aime2025_spec_verify_inkling_exl3_qwen38_oq4e.json) |
+| **`MathArena/aime_2025`** *(30/30)* | `Inkling-2-Mini EXL3` (`2.49 bpw @4817f552` + NVFP4 DFlash2, `TensorFold`, `9.4 GiB`, `c=8`) | `ReasonForge v5` | `9/30` (30.0%) `[16.7, 47.9]` | **`25/30` (83.3%)** `[66.4, 92.7]` | **`+16 / −0`** (`p=3.05e-05***`) | `9.2s → 61.7s` | `8.10` | [json](results/m5max_aime2025_inkling_exl3_reasonforge_v5.json) |
+| **`LiveCodeBench v6 Hard`** *(32/32 AtCoder ABC Hard, oracle-free)* | `Qwen3.8-Flash-Next oQ4e` (`oMLX 0.8.0`, `c=4`) | `CodeForge v8` | `19/32` (59.4%) `[42.3, 74.5]` | **`26/32` (81.25%)** `[64.7, 91.1]` | **`+7 / −0`** (`p=0.0156*`) | `25.4s → 132.1s` | `5.62` | [json](results/m5max_lcb_v6_hard_qwen38_oq4e_codeforge_v8.json) |
+| **`bigcode/bigcodebench-hard v0.1.4`** *(30/30 instruct, oracle-free)* | `Qwen3.8-Flash-Next oQ4e` (`oMLX 0.8.0`, `c=4`) | `CodeForge v8` | `7/30` (23.3%) `[11.8, 40.9]` | **`9/30` (30.0%)** `[16.7, 47.9]` | **`+2 / −0`** (`p=0.5000`, ns) | `39.1s → 97.0s` | `12.47` | [json](results/m5max_bcb_hard_instruct_qwen38_oq4e_codeforge_v8.json) |
+| **Pooled M5 Max Paired Runs (122 problems)** | **4 Paired Suites** *(AIME Flash-Next + AIME Inkling + LCB-32 + BCB-30)* | **ReasonForge v5 / CodeForge v8** | **`49/122` (40.2%)** | **`90/122` (73.8%)** | **`+41 / −0`** (`p=9.09e-13***`) | — | — | — |
+
+- **Zero regressions across all 122 paired problems (`+41 / −0`, exact McNemar `p = 9.09e-13***`):** Every individual benchmark improved monotonically without breaking a single vanilla pass (`+16/−0` AIME Flash-Next, `+16/−0` AIME Inkling EXL3, `+7/−0` LCB v6 Hard, `+2/−0` BCB-Hard fixing `BigCodeBench_147` and `BigCodeBench_777`).
+- **4-bit `Qwen3.8-Flash-Next oQ4e` + `ReasonForge v5` reached `30/30 (100.0%)` on AIME 2025** (`137.1s` avg, `4.63` calls, `17,840` avg tok) and **`26/32 (81.25%)` on the exact 32-problem LiveCodeBench v6 AtCoder ABC Hard set** (`132.1s` avg, `5.62` calls — `+9.4 pts` and `1.85×` faster than 3-bit `GLM-5.3-Flash-TFQ3` v8's `23/32` in `244.9s`).
+- **Quantized Dual-Server `SpecVerify` cut drafter-accept latency `12.05×` (`110.0s → 9.13s`):** Replacing the ~10 tok/s BF16 `inkling-2-mini` drafter with quantized `9.4 GiB` `Inkling-2-Mini EXL3` (`TensorFold`, `c=4`) co-resident alongside `Qwen3.8-Flash-Next oQ4e` (`oMLX 0.8.0`, `c=4`, `--no-cache --memory-guard aggressive`) on one 128 GB laptop raised `SpecVerify` accuracy from `20/30 (66.7%) → 29/30 (96.7%)`, increased drafter acceptance from `30.0% → 46.7%` (`14/14 = 100.0%` precision, `0` false accepts; `15/16` escalations solved, sole miss `AIME25_11`), and cut overall average wall time `1.57×` (`253.4s → 161.1s`, `11.94s` drafter / `149.16s` verifier).
+- **Standalone `9.4 GiB` `Inkling-2-Mini EXL3` (`TensorFold`, `c=8`) jumped `9/30 → 25/30 (83.3%)` in `61.7s` (`0` macOS swapouts):** Matches 320B 3-bit `GLM-5.3-Flash-TFQ3` (`25/30`, `107.8s`) at `1.75×` lower latency in under 10 GiB of unified memory.
+
+---
+
 ## Reproducing Every Benchmark From a Fresh Clone
 
 Fetch official datasets cleanly into `bench/datasets/` (no extra dependencies beyond `httpx`), run `bench/stats.py` to recompute every Wilson 95% CI and exact McNemar p-value directly from `results/`, or run the 6-arm compute-matched AIME 2025 ablation on your own server:
