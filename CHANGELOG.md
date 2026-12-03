@@ -5,6 +5,20 @@ All notable changes to Cortheon are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.8.0] - 2026-12-03
+
+### Added
+- **`SkillForge` — Unified Card-Free JIT Environment Discovery, ACE Self-Curating Playbook & GEPA Pareto Gate (`flash_forge/skill_forge.py`, `tests/test_skill_forge.py`):**
+  - Lets local models **bypass static hand-authored prompt cards (`_skill/cards/*.md`)** and discover live ground-truth APIs, toolchains, AST symbol graphs, and curated recipes themselves inside Cortheon's OS sandbox (`macos-seatbelt` / `linux-bwrap`):
+    1. **Just-In-Time Active Environment Discovery (`discover_environment`, `extract_ast_callgraph`, `run_active_repl_probe`):** Sub-second OS-sandboxed Python introspection (`inspect.signature`, `dir()`, `__doc__`, installed package versions), polyglot compiler/toolchain detection, Python + C/C++ header AST call-graph extraction, read-only local `llms.txt` / `AGENTS.md` / `CLAUDE.md` / `README.md` discovery, and optional model-directed Active REPL probing (`--active-probe`).
+    2. **ACE Self-Curating Playbook (`PlaybookStore`, `reflect_trace_delta`):** Atomic JSON playbook (`~/.cortheon/playbook.json` + repo-local `.cortheon/playbook.json`) updated via incremental `ADD` / `REFINE` / `PRUNE` deltas from raw execution traces — never rewriting from scratch, with deterministic hygiene guards (blocking platitudes, memorized task answers, oversized rules, and PII), token-Jaccard deduplication (`>=0.55`), token-budgeted Pareto retrieval (`<=4` active bullets, `<=360` tokens), and live helpful/harmful outcome attribution with automatic eviction of degrading rules.
+    3. **GEPA Pareto Replay Gate (`pareto_gate_bullet`, `ReplayBank`):** Replays candidate playbook bullets against real stored sandbox failures and promotes to `status="active"` strictly on Pareto improvement (`wins >= 1`, `regressions == 0`), keeping un-verified `probation` bullets out of default inference prompts.
+  - Wired across `ReasonForge`, `CodeForge v9`, `RepoForge v2`, `FlashForge` (`ForgeConfig.card_free`, `enable_skill_forge`, `active_repl_probe`), CLI (`cortheon solve --card-free --active-probe`, `cortheon skills list|discover|prune`), Python SDK (`cortheon.SkillForge`, etc.), and native MCP (`cortheon_discover` tool + `card_free` param on `cortheon_verify`).
+  - **Live Card-Free vs Static Cards Ablation Receipt (`results/skillforge_card_free_ablation_qwen25_7b.json`, `Qwen2.5-7B-Instruct-4bit`, `macos-seatbelt`):**
+    - *Zero-Prior Unfamiliar API Discovery (`chronoforge`, `n=16`):* `vanilla_blind` `5/16 (31.3%)` & `static_cards_only` `5/16 (31.3%)` → **`skillforge_card_free` `14/16 (87.5%)`** (`+10/−1`, exact McNemar **`p = 0.0117*`**; pure JIT discovery without un-gated probation bullets reached **`15/16 = 93.8%`**, `+10/−0`, **`p = 0.00195**`** — motivating strict `active`-only default retrieval).
+    - *Official `EleutherAI/hendrycks_math` Level 3–5 (`n=30` held-out):* `static_cards` `16/30 (53.3%)` (`3.83` calls, `12.83s`) → **100% Card-Free `skillforge_card_free` `20/30 (66.7%)`** (`2.87` calls, `8.10s` — **`1.58×` faster**, `+13.3 pts`, `+7/−3`, `p = 0.3438`).
+    - *Pooled Card-Free vs Static Cards (`n=46`):* **`21/46 (45.7%) → 34/46 (73.9%)` (`+28.3 pts`, paired `+17 / −4`, exact McNemar `p = 0.0072**`)** with zero hand-authored static cards.
+
 ## [2.7.0] - 2026-12-03
 
 ### Added

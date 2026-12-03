@@ -119,6 +119,8 @@ class CodeForgeTrace:
     winner_clean: bool = True
     clean_repairs_used: int = 0
     repair_trajectories: list[dict[str, Any]] = field(default_factory=list)
+    used_bullet_ids: list[str] = field(default_factory=list)
+    card_free: bool = False
 
 
 def _emit_event(
@@ -2271,6 +2273,10 @@ async def solve_code(
     enable_clean_gate: bool = True,
     max_clean_repairs: int = 1,
     target_language: str = "auto",
+    skill_forge: Optional[Any] = None,
+    card_free: bool = False,
+    active_repl_probe: bool = False,
+    extra_python_paths: Optional[list[str | Path]] = None,
     on_event: Optional[Callable[[dict[str, Any]], None]] = None,
 ) -> CodeForgeTrace:
     """Solve a hard coding, algorithmic, or debugging task via Unified Consensus Verification."""
@@ -2291,11 +2297,25 @@ async def solve_code(
         )
 
     t0 = time.perf_counter()
-    trace = CodeForgeTrace(target_language="python")
+    trace = CodeForgeTrace(target_language="python", card_free=bool(card_free))
 
     lessons_block = memory.format_prompt_block(problem, domain="code", limit=3)
     if lessons_block:
         trace.lessons_used = lessons_block.count("\n- [")
+
+    sf_block = ""
+    if skill_forge is not None and getattr(skill_forge, "enabled", False):
+        try:
+            _, sf_block, used_ids = await skill_forge.prepare_context(
+                problem,
+                domain="code",
+                client=client if active_repl_probe else None,
+                extra_python_paths=extra_python_paths,
+                active_repl_probe=active_repl_probe,
+            )
+            trace.used_bullet_ids = list(used_ids)
+        except Exception:
+            sf_block = ""
 
     shared_sys = (
         "You are a principal software engineer running inside a verified test-driven "
@@ -2303,6 +2323,8 @@ async def solve_code(
     )
     if lessons_block:
         shared_sys += "\n\n" + lessons_block
+    if sf_block:
+        shared_sys += "\n\n" + sf_block
 
     think_code = 1350 if deep else 750
     prob_clean = problem.strip()
@@ -2339,12 +2361,20 @@ async def solve_code(
     # ------------------------------------------------------------------
     # STAGE 1: Parallel Wave 1 — Sample-First Streaming (B=4 impls) or Spec-Oracle Batch
     # ------------------------------------------------------------------
-    all_w1_roles = [
-        ("radically_simple", skills.card("race_minimal"), 0.15, 101, max(550, think_code - 100)),
-        ("first_principles", skills.card("race_first_principles"), 0.45, 202, think_code + 100),
-        ("edge_skeptic", skills.card("race_skeptic"), 0.40, 303, think_code),
-        ("alt_algorithm", skills.card("race_alt"), 0.65, 404, think_code),
-    ]
+    if card_free:
+        all_w1_roles = [
+            ("radically_simple", "Write the cleanest direct optimal Python implementation inside a single ```python``` block.", 0.15, 101, max(550, think_code - 100)),
+            ("first_principles", "Derive invariants from first principles and output a complete ```python``` implementation.", 0.45, 202, think_code + 100),
+            ("edge_skeptic", "Focus on boundary conditions, error handling, and exact API fidelity; output one ```python``` block.", 0.40, 303, think_code),
+            ("alt_algorithm", "Use an independent clean algorithm/data structure; output one ```python``` block.", 0.65, 404, think_code),
+        ]
+    else:
+        all_w1_roles = [
+            ("radically_simple", skills.card("race_minimal"), 0.15, 101, max(550, think_code - 100)),
+            ("first_principles", skills.card("race_first_principles"), 0.45, 202, think_code + 100),
+            ("edge_skeptic", skills.card("race_skeptic"), 0.40, 303, think_code),
+            ("alt_algorithm", skills.card("race_alt"), 0.65, 404, think_code),
+        ]
     n_impls = (
         num_wave1_streams
         if (external_test_code or pinned_sample_mode or deep or num_wave1_streams <= 1)

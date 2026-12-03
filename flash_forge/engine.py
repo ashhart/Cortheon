@@ -18,6 +18,7 @@ from .reason_forge import ReasonForgeTrace, _answers_equivalent, solve_reasoning
 from .router import TaskMode, classify_task
 from .sandbox import extract_python_code, run_in_ephemeral_worktree
 from .schemas import LESSON_DISTILL_SCHEMA
+from .skill_forge import SkillForge
 from .skill_loader import SkillPack
 from .think_forge import ThinkForgeTrace, solve_open_ended
 
@@ -35,6 +36,10 @@ class ForgeConfig:
     sandbox_timeout_s: float = 10.0
     record_flywheel: bool = False
     flywheel_path: Optional[Path] = None
+    enable_skill_forge: bool = True
+    card_free: bool = False
+    active_repl_probe: bool = False
+    playbook_path: Optional[Path] = None
 
 
 @dataclass
@@ -231,6 +236,10 @@ class FlashForge:
             db_path=self.config.memory_db,
             enabled=self.config.enable_memory,
         )
+        self.skill_forge = SkillForge(
+            playbook_path=self.config.playbook_path,
+            enabled=self.config.enable_skill_forge,
+        )
 
     async def __aenter__(self) -> "FlashForge":
         await self.client.probe()
@@ -388,8 +397,13 @@ class FlashForge:
                 sandbox_timeout_s=self.config.sandbox_timeout_s,
                 deep=self.config.deep,
                 external_test_code=external_test_code,
+                skill_forge=self.skill_forge if self.config.enable_skill_forge else None,
+                card_free=self.config.card_free,
+                active_repl_probe=self.config.active_repl_probe,
                 on_event=on_event,
             )
+            if self.config.enable_skill_forge and trace.used_bullet_ids:
+                self.skill_forge.playbook.record_outcome(trace.used_bullet_ids, succeeded=bool(trace.verified))
             lesson = None
             if learn and trace.recovered_by_redteam_or_wave2 and trace.graveyard:
                 lesson = await self._distill_lesson(
@@ -398,6 +412,20 @@ class FlashForge:
                     trace.graveyard,
                     f"Winner `{trace.winner_name}` passed checks after Red-Team/Wave-2 repair.",
                 )
+            if learn and self.config.enable_skill_forge and trace.repair_trajectories and trace.verified:
+                try:
+                    best_tr = trace.repair_trajectories[0]
+                    await self.skill_forge.curate_from_trace(
+                        self.client,
+                        domain="code",
+                        problem=prompt,
+                        failed_code=str(best_tr.get("initial_code", "")),
+                        failure_error=str(best_tr.get("feedback", "")),
+                        repaired_code=str(best_tr.get("repaired_code", "")),
+                        source_stage=str(best_tr.get("stage", "tir_repair")),
+                    )
+                except Exception:
+                    pass
             flywheel_recorded = self._maybe_record_flywheel(prompt, trace)
             if flywheel_recorded:
                 _emit({"engine": "code", "event": "flywheel_recorded", "domain": "code"})
@@ -465,8 +493,13 @@ class FlashForge:
             num_wave1_streams=self.config.num_streams,
             sandbox_timeout_s=self.config.sandbox_timeout_s,
             deep=self.config.deep,
+            skill_forge=self.skill_forge if self.config.enable_skill_forge else None,
+            card_free=self.config.card_free,
+            active_repl_probe=self.config.active_repl_probe,
             on_event=on_event,
         )
+        if self.config.enable_skill_forge and rtrace.used_bullet_ids:
+            self.skill_forge.playbook.record_outcome(rtrace.used_bullet_ids, succeeded=bool(rtrace.verified))
         lesson = None
         if learn and rtrace.recovered_from_disagreement and rtrace.graveyard:
             lesson = await self._distill_lesson(
@@ -475,6 +508,21 @@ class FlashForge:
                 rtrace.graveyard,
                 f"Resolved to `{rtrace.final_answer}` via {rtrace.consensus_type}.",
             )
+        if learn and self.config.enable_skill_forge and rtrace.repair_trajectories and rtrace.verified:
+            try:
+                best_tr = rtrace.repair_trajectories[0]
+                await self.skill_forge.curate_from_trace(
+                    self.client,
+                    domain="math",
+                    problem=prompt,
+                    failed_code=str(best_tr.get("initial_code", "")),
+                    failure_error=str(best_tr.get("feedback", "")),
+                    repaired_code=str(best_tr.get("repaired_code", "")),
+                    source_stage=str(best_tr.get("stage", "pal_tir_repair")),
+                    expected_answer=rtrace.final_answer,
+                )
+            except Exception:
+                pass
         flywheel_recorded = self._maybe_record_flywheel(prompt, rtrace)
         if flywheel_recorded:
             _emit({"engine": "reason", "event": "flywheel_recorded", "domain": "math"})

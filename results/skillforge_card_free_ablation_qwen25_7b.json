@@ -1,0 +1,1307 @@
+{
+  "suite": "Cortheon v2.8.0 SkillForge \u2014 Card-Free JIT Discovery + ACE/GEPA Self-Curated Playbook Ablation",
+  "model": "Qwen2.5-7B-Instruct-4bit",
+  "hardware": "Apple Silicon Metal GPU (mlx-lm 0.32.2)",
+  "os_sandbox": "macos-seatbelt",
+  "part_a_unfamiliar_api_discovery": {
+    "benchmark": "Zero-Prior Unfamiliar API Discovery (`chronoforge`, 16 tasks)",
+    "n": 16,
+    "arms": {
+      "vanilla_blind": {
+        "passed": 5,
+        "total": 16,
+        "pct": 31.25,
+        "ci_95": [
+          14.16,
+          55.6
+        ],
+        "avg_calls": 1.0,
+        "results": [
+          {
+            "id": "CF01",
+            "passed": false,
+            "pred": "",
+            "wall_s": 0.81,
+            "calls": 1
+          },
+          {
+            "id": "CF02",
+            "passed": false,
+            "pred": "",
+            "wall_s": 0.76,
+            "calls": 1
+          },
+          {
+            "id": "CF03",
+            "passed": true,
+            "pred": "12045,300",
+            "wall_s": 0.92,
+            "calls": 1
+          },
+          {
+            "id": "CF04",
+            "passed": false,
+            "pred": "150",
+            "wall_s": 0.83,
+            "calls": 1
+          },
+          {
+            "id": "CF05",
+            "passed": true,
+            "pred": "41/400",
+            "wall_s": 1.69,
+            "calls": 1
+          },
+          {
+            "id": "CF06",
+            "passed": false,
+            "pred": "",
+            "wall_s": 1.44,
+            "calls": 1
+          },
+          {
+            "id": "CF07",
+            "passed": false,
+            "pred": "",
+            "wall_s": 1.05,
+            "calls": 1
+          },
+          {
+            "id": "CF08",
+            "passed": false,
+            "pred": "",
+            "wall_s": 1.45,
+            "calls": 1
+          },
+          {
+            "id": "CF09",
+            "passed": false,
+            "pred": "199215",
+            "wall_s": 1.41,
+            "calls": 1
+          },
+          {
+            "id": "CF10",
+            "passed": false,
+            "pred": "",
+            "wall_s": 0.79,
+            "calls": 1
+          },
+          {
+            "id": "CF11",
+            "passed": false,
+            "pred": "",
+            "wall_s": 1.55,
+            "calls": 1
+          },
+          {
+            "id": "CF12",
+            "passed": true,
+            "pred": "7651/125000",
+            "wall_s": 1.12,
+            "calls": 1
+          },
+          {
+            "id": "CF13",
+            "passed": false,
+            "pred": "",
+            "wall_s": 1.39,
+            "calls": 1
+          },
+          {
+            "id": "CF14",
+            "passed": true,
+            "pred": "1020",
+            "wall_s": 1.43,
+            "calls": 1
+          },
+          {
+            "id": "CF15",
+            "passed": true,
+            "pred": "4",
+            "wall_s": 1.32,
+            "calls": 1
+          },
+          {
+            "id": "CF16",
+            "passed": false,
+            "pred": "",
+            "wall_s": 1.92,
+            "calls": 1
+          }
+        ]
+      },
+      "static_cards_only": {
+        "passed": 5,
+        "total": 16,
+        "pct": 31.25,
+        "ci_95": [
+          14.16,
+          55.6
+        ],
+        "avg_calls": 2.0,
+        "results": [
+          {
+            "id": "CF01",
+            "passed": false,
+            "pred": "",
+            "wall_s": 2.47,
+            "calls": 2
+          },
+          {
+            "id": "CF02",
+            "passed": false,
+            "pred": "",
+            "wall_s": 2.43,
+            "calls": 2
+          },
+          {
+            "id": "CF03",
+            "passed": true,
+            "pred": "12045,300",
+            "wall_s": 2.84,
+            "calls": 2
+          },
+          {
+            "id": "CF04",
+            "passed": false,
+            "pred": "30003",
+            "wall_s": 2.13,
+            "calls": 2
+          },
+          {
+            "id": "CF05",
+            "passed": true,
+            "pred": "41/400",
+            "wall_s": 3.56,
+            "calls": 2
+          },
+          {
+            "id": "CF06",
+            "passed": false,
+            "pred": "",
+            "wall_s": 4.26,
+            "calls": 2
+          },
+          {
+            "id": "CF07",
+            "passed": true,
+            "pred": "2,170",
+            "wall_s": 3.26,
+            "calls": 2
+          },
+          {
+            "id": "CF08",
+            "passed": false,
+            "pred": "120",
+            "wall_s": 11.75,
+            "calls": 2
+          },
+          {
+            "id": "CF09",
+            "passed": false,
+            "pred": "6429127969/31250",
+            "wall_s": 4.96,
+            "calls": 2
+          },
+          {
+            "id": "CF10",
+            "passed": false,
+            "pred": "",
+            "wall_s": 2.42,
+            "calls": 2
+          },
+          {
+            "id": "CF11",
+            "passed": false,
+            "pred": "",
+            "wall_s": 4.81,
+            "calls": 2
+          },
+          {
+            "id": "CF12",
+            "passed": false,
+            "pred": "26/1",
+            "wall_s": 2.84,
+            "calls": 2
+          },
+          {
+            "id": "CF13",
+            "passed": false,
+            "pred": "48400",
+            "wall_s": 4.77,
+            "calls": 2
+          },
+          {
+            "id": "CF14",
+            "passed": true,
+            "pred": "1020",
+            "wall_s": 3.75,
+            "calls": 2
+          },
+          {
+            "id": "CF15",
+            "passed": true,
+            "pred": "4",
+            "wall_s": 3.67,
+            "calls": 2
+          },
+          {
+            "id": "CF16",
+            "passed": false,
+            "pred": "",
+            "wall_s": 5.74,
+            "calls": 2
+          }
+        ]
+      },
+      "skillforge_card_free": {
+        "passed": 14,
+        "total": 16,
+        "pct": 87.5,
+        "ci_95": [
+          63.98,
+          96.5
+        ],
+        "avg_calls": 1.88,
+        "results": [
+          {
+            "id": "CF01",
+            "passed": true,
+            "first_try_exec_ok": false,
+            "repaired": true,
+            "pred": "110380",
+            "used_bullets": 0,
+            "wall_s": 4.06,
+            "calls": 2
+          },
+          {
+            "id": "CF02",
+            "passed": true,
+            "first_try_exec_ok": false,
+            "repaired": true,
+            "pred": "55487",
+            "used_bullets": 0,
+            "wall_s": 3.62,
+            "calls": 2
+          },
+          {
+            "id": "CF03",
+            "passed": true,
+            "first_try_exec_ok": false,
+            "repaired": true,
+            "pred": "12045,300",
+            "used_bullets": 0,
+            "wall_s": 3.59,
+            "calls": 2
+          },
+          {
+            "id": "CF04",
+            "passed": true,
+            "first_try_exec_ok": false,
+            "repaired": true,
+            "pred": "151",
+            "used_bullets": 0,
+            "wall_s": 3.55,
+            "calls": 2
+          },
+          {
+            "id": "CF05",
+            "passed": false,
+            "first_try_exec_ok": false,
+            "repaired": false,
+            "pred": "",
+            "used_bullets": 3,
+            "wall_s": 2.33,
+            "calls": 2
+          },
+          {
+            "id": "CF06",
+            "passed": true,
+            "first_try_exec_ok": false,
+            "repaired": true,
+            "pred": "380",
+            "used_bullets": 0,
+            "wall_s": 4.45,
+            "calls": 2
+          },
+          {
+            "id": "CF07",
+            "passed": true,
+            "first_try_exec_ok": false,
+            "repaired": true,
+            "pred": "2,170",
+            "used_bullets": 0,
+            "wall_s": 3.94,
+            "calls": 2
+          },
+          {
+            "id": "CF08",
+            "passed": true,
+            "first_try_exec_ok": false,
+            "repaired": true,
+            "pred": "100",
+            "used_bullets": 0,
+            "wall_s": 4.92,
+            "calls": 2
+          },
+          {
+            "id": "CF09",
+            "passed": true,
+            "first_try_exec_ok": true,
+            "repaired": false,
+            "pred": "205730",
+            "used_bullets": 0,
+            "wall_s": 1.75,
+            "calls": 1
+          },
+          {
+            "id": "CF10",
+            "passed": true,
+            "first_try_exec_ok": false,
+            "repaired": true,
+            "pred": "5",
+            "used_bullets": 0,
+            "wall_s": 3.46,
+            "calls": 2
+          },
+          {
+            "id": "CF11",
+            "passed": true,
+            "first_try_exec_ok": false,
+            "repaired": true,
+            "pred": "155",
+            "used_bullets": 0,
+            "wall_s": 5.37,
+            "calls": 2
+          },
+          {
+            "id": "CF12",
+            "passed": true,
+            "first_try_exec_ok": false,
+            "repaired": true,
+            "pred": "7651/125000",
+            "used_bullets": 3,
+            "wall_s": 3.89,
+            "calls": 2
+          },
+          {
+            "id": "CF13",
+            "passed": false,
+            "first_try_exec_ok": false,
+            "repaired": false,
+            "pred": "",
+            "used_bullets": 0,
+            "wall_s": 4.4,
+            "calls": 2
+          },
+          {
+            "id": "CF14",
+            "passed": true,
+            "first_try_exec_ok": false,
+            "repaired": true,
+            "pred": "1020",
+            "used_bullets": 0,
+            "wall_s": 4.44,
+            "calls": 2
+          },
+          {
+            "id": "CF15",
+            "passed": true,
+            "first_try_exec_ok": true,
+            "repaired": false,
+            "pred": "4",
+            "used_bullets": 0,
+            "wall_s": 1.65,
+            "calls": 1
+          },
+          {
+            "id": "CF16",
+            "passed": true,
+            "first_try_exec_ok": false,
+            "repaired": true,
+            "pred": "204",
+            "used_bullets": 0,
+            "wall_s": 6.26,
+            "calls": 2
+          }
+        ]
+      }
+    },
+    "paired_vs_vanilla": {
+      "n01": 10,
+      "n10": 1,
+      "mcnemar_exact_p": 0.011719
+    },
+    "paired_vs_static_cards": {
+      "n01": 10,
+      "n10": 1,
+      "mcnemar_exact_p": 0.011719
+    },
+    "curated_playbook_bullets": [
+      {
+        "bullet_id": "eb7b0b6752a0",
+        "domain": "code",
+        "rule": "Always ensure all required parameters are correctly imported and instantiated before use.",
+        "anti_pattern": "Using undefined classes or functions in code.",
+        "trigger_tags": [
+          "code",
+          "code_import",
+          "import",
+          "instantiation",
+          "parameter",
+          "parameter_usage",
+          "undefined",
+          "undefined_function"
+        ],
+        "helper_code": "Ensure all required classes are imported at the beginning of your script.",
+        "status": "probation",
+        "helpful_count": 0,
+        "harmful_count": 0,
+        "replay_wins": 0,
+        "replay_regressions": 0,
+        "verified_by_replay": false,
+        "token_cost": 60,
+        "source_stage": "tir_repair",
+        "created_at": 1796326351.165758,
+        "updated_at": 1796326476.897509
+      },
+      {
+        "bullet_id": "13e3f13b719c",
+        "domain": "code",
+        "rule": "Always ensure all required classes and their parameters are correctly imported and instantiated before use.",
+        "anti_pattern": "NameError due to missing class or parameter definition",
+        "trigger_tags": [
+          "import",
+          "instantiation",
+          "parameter"
+        ],
+        "helper_code": "from chronoforge import compound_bps, BasisRate",
+        "status": "probation",
+        "helpful_count": 0,
+        "harmful_count": 0,
+        "replay_wins": 0,
+        "replay_regressions": 0,
+        "verified_by_replay": false,
+        "token_cost": 61,
+        "source_stage": "tir_repair",
+        "created_at": 1796326416.584815,
+        "updated_at": 1796326416.584815
+      },
+      {
+        "bullet_id": "26e0b3d2018c",
+        "domain": "code",
+        "rule": "Always ensure all required classes are imported before instantiation.",
+        "anti_pattern": "Using undefined classes or objects.",
+        "trigger_tags": [
+          "import",
+          "instantiation",
+          "undefined"
+        ],
+        "helper_code": "",
+        "status": "probation",
+        "helpful_count": 0,
+        "harmful_count": 0,
+        "replay_wins": 0,
+        "replay_regressions": 0,
+        "verified_by_replay": false,
+        "token_cost": 31,
+        "source_stage": "tir_repair",
+        "created_at": 1796326401.793288,
+        "updated_at": 1796326401.793289
+      },
+      {
+        "bullet_id": "3b3a8a46c80e",
+        "domain": "code",
+        "rule": "Always pass the correct type for rate parameters.",
+        "anti_pattern": "Passing incorrect types for rate parameters leads to undefined behavior.",
+        "trigger_tags": [
+          "type_mismatch",
+          "basis_rate"
+        ],
+        "helper_code": "",
+        "status": "probation",
+        "helpful_count": 1,
+        "harmful_count": 1,
+        "replay_wins": 0,
+        "replay_regressions": 0,
+        "verified_by_replay": false,
+        "token_cost": 36,
+        "source_stage": "tir_repair",
+        "created_at": 1796326336.997858,
+        "updated_at": 1796326436.157894
+      },
+      {
+        "bullet_id": "313eeb954c73",
+        "domain": "code",
+        "rule": "Always ensure rate parameters are correctly defined and imported before use.",
+        "anti_pattern": "Using undefined rate objects in function calls",
+        "trigger_tags": [
+          "rate",
+          "import",
+          "function_call"
+        ],
+        "helper_code": "",
+        "status": "probation",
+        "helpful_count": 1,
+        "harmful_count": 1,
+        "replay_wins": 0,
+        "replay_regressions": 0,
+        "verified_by_replay": false,
+        "token_cost": 36,
+        "source_stage": "tir_repair",
+        "created_at": 1796326357.6828868,
+        "updated_at": 1796326436.157891
+      },
+      {
+        "bullet_id": "6c1b4f55e1d3",
+        "domain": "code",
+        "rule": "Always pass the correct object type for rate parameters.",
+        "anti_pattern": "Passing a raw number instead of an object for rate parameters.",
+        "trigger_tags": [
+          "basis_rate",
+          "compound_interest"
+        ],
+        "helper_code": "",
+        "status": "probation",
+        "helpful_count": 1,
+        "harmful_count": 1,
+        "replay_wins": 0,
+        "replay_regressions": 0,
+        "verified_by_replay": false,
+        "token_cost": 35,
+        "source_stage": "tir_repair",
+        "created_at": 1796326343.8090198,
+        "updated_at": 1796326436.157894
+      }
+    ],
+    "curated_events": [
+      {
+        "task": "CF01",
+        "action": "ADD",
+        "reason": "added",
+        "bullet_id": "3b3a8a46c80e",
+        "status": "probation",
+        "rule": "Always pass the correct type for rate parameters.",
+        "pareto_verdict": null
+      },
+      {
+        "task": "CF02",
+        "action": "ADD",
+        "reason": "added",
+        "bullet_id": "6c1b4f55e1d3",
+        "status": "probation",
+        "rule": "Always pass the correct object type for rate parameters.",
+        "pareto_verdict": null
+      },
+      {
+        "task": "CF03",
+        "action": "ADD",
+        "reason": "added",
+        "bullet_id": "eb7b0b6752a0",
+        "status": "probation",
+        "rule": "Always ensure all required parameters are correctly imported and instantiated before use.",
+        "pareto_verdict": null
+      },
+      {
+        "task": "CF04",
+        "action": "ADD",
+        "reason": "added",
+        "bullet_id": "313eeb954c73",
+        "status": "probation",
+        "rule": "Always ensure rate parameters are correctly defined and imported before use.",
+        "pareto_verdict": null
+      },
+      {
+        "task": "CF06",
+        "action": "ADD",
+        "reason": "merged_duplicate",
+        "bullet_id": "eb7b0b6752a0",
+        "status": "probation",
+        "rule": "Always ensure all required parameters are correctly imported and instantiated before use.",
+        "pareto_verdict": null
+      },
+      {
+        "task": "CF07",
+        "action": "ADD",
+        "reason": "merged_duplicate",
+        "bullet_id": "eb7b0b6752a0",
+        "status": "probation",
+        "rule": "Always ensure all required parameters are correctly imported and instantiated before use.",
+        "pareto_verdict": null
+      },
+      {
+        "task": "CF08",
+        "action": "ADD",
+        "reason": "added",
+        "bullet_id": "26e0b3d2018c",
+        "status": "probation",
+        "rule": "Always ensure all required classes are imported before instantiation.",
+        "pareto_verdict": null
+      },
+      {
+        "task": "CF10",
+        "action": "ADD",
+        "reason": "added",
+        "bullet_id": "13e3f13b719c",
+        "status": "probation",
+        "rule": "Always ensure all required classes and their parameters are correctly imported and instantiated before use.",
+        "pareto_verdict": null
+      },
+      {
+        "task": "CF11",
+        "action": "ADD",
+        "reason": "merged_duplicate",
+        "bullet_id": "eb7b0b6752a0",
+        "status": "probation",
+        "rule": "Always ensure all required parameters are correctly imported and instantiated before use.",
+        "pareto_verdict": null
+      },
+      {
+        "task": "CF12",
+        "action": "ADD",
+        "reason": "merged_duplicate",
+        "bullet_id": "eb7b0b6752a0",
+        "status": "probation",
+        "rule": "Always ensure all required parameters are correctly imported and instantiated before use.",
+        "pareto_verdict": null
+      },
+      {
+        "task": "CF14",
+        "action": "ADD",
+        "reason": "merged_duplicate",
+        "bullet_id": "eb7b0b6752a0",
+        "status": "probation",
+        "rule": "Always ensure all required parameters are correctly imported and instantiated before use.",
+        "pareto_verdict": null
+      },
+      {
+        "task": "CF16",
+        "action": "ADD",
+        "reason": "merged_duplicate",
+        "bullet_id": "eb7b0b6752a0",
+        "status": "probation",
+        "rule": "Always ensure all required parameters are correctly imported and instantiated before use.",
+        "pareto_verdict": null
+      }
+    ]
+  },
+  "part_b_math_card_free_vs_static": {
+    "benchmark": "EleutherAI/hendrycks_math Level 3-5 (30 locked held-out test tasks): Static Cards vs 100% Card-Free SkillForge",
+    "n": 30,
+    "arms": {
+      "static_cards": {
+        "passed": 16,
+        "total": 30,
+        "pct": 53.33,
+        "ci_95": [
+          36.14,
+          69.77
+        ],
+        "avg_calls": 3.83,
+        "avg_wall_s": 12.83,
+        "results": [
+          {
+            "id": "math_counting_and_probability_test_1",
+            "level": "Level 4",
+            "subject": "counting_and_probability",
+            "passed": false,
+            "pred": "",
+            "calls": 6,
+            "wall_s": 27.35
+          },
+          {
+            "id": "math_counting_and_probability_test_3",
+            "level": "Level 5",
+            "subject": "counting_and_probability",
+            "passed": false,
+            "pred": "1.17968750000000",
+            "calls": 4,
+            "wall_s": 21.25
+          },
+          {
+            "id": "math_counting_and_probability_test_4",
+            "level": "Level 4",
+            "subject": "counting_and_probability",
+            "passed": true,
+            "pred": "835",
+            "calls": 2,
+            "wall_s": 4.63
+          },
+          {
+            "id": "math_counting_and_probability_test_5",
+            "level": "Level 5",
+            "subject": "counting_and_probability",
+            "passed": true,
+            "pred": "25",
+            "calls": 6,
+            "wall_s": 28.76
+          },
+          {
+            "id": "math_counting_and_probability_test_6",
+            "level": "Level 3",
+            "subject": "counting_and_probability",
+            "passed": true,
+            "pred": "1951",
+            "calls": 2,
+            "wall_s": 2.62
+          },
+          {
+            "id": "math_counting_and_probability_test_7",
+            "level": "Level 5",
+            "subject": "counting_and_probability",
+            "passed": true,
+            "pred": "28",
+            "calls": 2,
+            "wall_s": 4.52
+          },
+          {
+            "id": "math_counting_and_probability_test_8",
+            "level": "Level 5",
+            "subject": "counting_and_probability",
+            "passed": false,
+            "pred": "0",
+            "calls": 5,
+            "wall_s": 16.37
+          },
+          {
+            "id": "math_counting_and_probability_test_9",
+            "level": "Level 4",
+            "subject": "counting_and_probability",
+            "passed": true,
+            "pred": "480",
+            "calls": 3,
+            "wall_s": 9.1
+          },
+          {
+            "id": "math_counting_and_probability_test_12",
+            "level": "Level 5",
+            "subject": "counting_and_probability",
+            "passed": true,
+            "pred": "13/17",
+            "calls": 3,
+            "wall_s": 9.88
+          },
+          {
+            "id": "math_counting_and_probability_test_14",
+            "level": "Level 4",
+            "subject": "counting_and_probability",
+            "passed": true,
+            "pred": "1414",
+            "calls": 6,
+            "wall_s": 22.48
+          },
+          {
+            "id": "math_counting_and_probability_test_15",
+            "level": "Level 5",
+            "subject": "counting_and_probability",
+            "passed": false,
+            "pred": "9",
+            "calls": 2,
+            "wall_s": 4.46
+          },
+          {
+            "id": "math_counting_and_probability_test_16",
+            "level": "Level 5",
+            "subject": "counting_and_probability",
+            "passed": true,
+            "pred": "1/10",
+            "calls": 6,
+            "wall_s": 28.17
+          },
+          {
+            "id": "math_counting_and_probability_test_17",
+            "level": "Level 5",
+            "subject": "counting_and_probability",
+            "passed": false,
+            "pred": "0",
+            "calls": 4,
+            "wall_s": 14.41
+          },
+          {
+            "id": "math_counting_and_probability_test_18",
+            "level": "Level 5",
+            "subject": "counting_and_probability",
+            "passed": false,
+            "pred": "14/9",
+            "calls": 4,
+            "wall_s": 15.09
+          },
+          {
+            "id": "math_counting_and_probability_test_19",
+            "level": "Level 5",
+            "subject": "counting_and_probability",
+            "passed": false,
+            "pred": "2520",
+            "calls": 4,
+            "wall_s": 16.93
+          },
+          {
+            "id": "math_counting_and_probability_test_20",
+            "level": "Level 4",
+            "subject": "counting_and_probability",
+            "passed": false,
+            "pred": "120",
+            "calls": 4,
+            "wall_s": 7.35
+          },
+          {
+            "id": "math_counting_and_probability_test_22",
+            "level": "Level 4",
+            "subject": "counting_and_probability",
+            "passed": true,
+            "pred": "2/5",
+            "calls": 4,
+            "wall_s": 12.78
+          },
+          {
+            "id": "math_counting_and_probability_test_23",
+            "level": "Level 3",
+            "subject": "counting_and_probability",
+            "passed": false,
+            "pred": "0",
+            "calls": 4,
+            "wall_s": 11.55
+          },
+          {
+            "id": "math_counting_and_probability_test_25",
+            "level": "Level 5",
+            "subject": "counting_and_probability",
+            "passed": true,
+            "pred": "2/27",
+            "calls": 3,
+            "wall_s": 5.74
+          },
+          {
+            "id": "math_counting_and_probability_test_26",
+            "level": "Level 4",
+            "subject": "counting_and_probability",
+            "passed": true,
+            "pred": "2",
+            "calls": 4,
+            "wall_s": 6.31
+          },
+          {
+            "id": "math_counting_and_probability_test_29",
+            "level": "Level 5",
+            "subject": "counting_and_probability",
+            "passed": false,
+            "pred": "37/64",
+            "calls": 5,
+            "wall_s": 17.94
+          },
+          {
+            "id": "math_counting_and_probability_test_30",
+            "level": "Level 5",
+            "subject": "counting_and_probability",
+            "passed": true,
+            "pred": "1/3",
+            "calls": 4,
+            "wall_s": 13.41
+          },
+          {
+            "id": "math_counting_and_probability_test_32",
+            "level": "Level 5",
+            "subject": "counting_and_probability",
+            "passed": false,
+            "pred": "1",
+            "calls": 4,
+            "wall_s": 13.7
+          },
+          {
+            "id": "math_counting_and_probability_test_34",
+            "level": "Level 3",
+            "subject": "counting_and_probability",
+            "passed": false,
+            "pred": "31",
+            "calls": 4,
+            "wall_s": 14.02
+          },
+          {
+            "id": "math_counting_and_probability_test_35",
+            "level": "Level 3",
+            "subject": "counting_and_probability",
+            "passed": true,
+            "pred": "2/17",
+            "calls": 3,
+            "wall_s": 7.26
+          },
+          {
+            "id": "math_number_theory_test_1",
+            "level": "Level 4",
+            "subject": "number_theory",
+            "passed": false,
+            "pred": "8611/40",
+            "calls": 2,
+            "wall_s": 2.67
+          },
+          {
+            "id": "math_number_theory_test_3",
+            "level": "Level 5",
+            "subject": "number_theory",
+            "passed": true,
+            "pred": "44",
+            "calls": 2,
+            "wall_s": 1.75
+          },
+          {
+            "id": "math_number_theory_test_4",
+            "level": "Level 5",
+            "subject": "number_theory",
+            "passed": true,
+            "pred": "1440",
+            "calls": 5,
+            "wall_s": 17.81
+          },
+          {
+            "id": "math_number_theory_test_5",
+            "level": "Level 4",
+            "subject": "number_theory",
+            "passed": true,
+            "pred": "6",
+            "calls": 3,
+            "wall_s": 7.92
+          },
+          {
+            "id": "math_number_theory_test_7",
+            "level": "Level 5",
+            "subject": "number_theory",
+            "passed": false,
+            "pred": "102",
+            "calls": 5,
+            "wall_s": 18.72
+          }
+        ]
+      },
+      "skillforge_card_free": {
+        "passed": 20,
+        "total": 30,
+        "pct": 66.67,
+        "ci_95": [
+          48.78,
+          80.77
+        ],
+        "avg_calls": 2.87,
+        "avg_wall_s": 8.1,
+        "results": [
+          {
+            "id": "math_counting_and_probability_test_1",
+            "level": "Level 4",
+            "subject": "counting_and_probability",
+            "passed": false,
+            "pred": "None",
+            "calls": 6,
+            "wall_s": 25.36,
+            "used_bullets": 0
+          },
+          {
+            "id": "math_counting_and_probability_test_3",
+            "level": "Level 5",
+            "subject": "counting_and_probability",
+            "passed": false,
+            "pred": "5*n/3",
+            "calls": 6,
+            "wall_s": 27.32,
+            "used_bullets": 0
+          },
+          {
+            "id": "math_counting_and_probability_test_4",
+            "level": "Level 4",
+            "subject": "counting_and_probability",
+            "passed": true,
+            "pred": "835",
+            "calls": 2,
+            "wall_s": 1.22,
+            "used_bullets": 0
+          },
+          {
+            "id": "math_counting_and_probability_test_5",
+            "level": "Level 5",
+            "subject": "counting_and_probability",
+            "passed": true,
+            "pred": "25",
+            "calls": 3,
+            "wall_s": 9.35,
+            "used_bullets": 0
+          },
+          {
+            "id": "math_counting_and_probability_test_6",
+            "level": "Level 3",
+            "subject": "counting_and_probability",
+            "passed": true,
+            "pred": "1951",
+            "calls": 2,
+            "wall_s": 2.24,
+            "used_bullets": 0
+          },
+          {
+            "id": "math_counting_and_probability_test_7",
+            "level": "Level 5",
+            "subject": "counting_and_probability",
+            "passed": true,
+            "pred": "28",
+            "calls": 3,
+            "wall_s": 6.4,
+            "used_bullets": 0
+          },
+          {
+            "id": "math_counting_and_probability_test_8",
+            "level": "Level 5",
+            "subject": "counting_and_probability",
+            "passed": true,
+            "pred": "25",
+            "calls": 3,
+            "wall_s": 6.6,
+            "used_bullets": 0
+          },
+          {
+            "id": "math_counting_and_probability_test_9",
+            "level": "Level 4",
+            "subject": "counting_and_probability",
+            "passed": true,
+            "pred": "480",
+            "calls": 2,
+            "wall_s": 7.27,
+            "used_bullets": 0
+          },
+          {
+            "id": "math_counting_and_probability_test_12",
+            "level": "Level 5",
+            "subject": "counting_and_probability",
+            "passed": true,
+            "pred": "0.7647058823529411",
+            "calls": 2,
+            "wall_s": 7.35,
+            "used_bullets": 0
+          },
+          {
+            "id": "math_counting_and_probability_test_14",
+            "level": "Level 4",
+            "subject": "counting_and_probability",
+            "passed": false,
+            "pred": "2534",
+            "calls": 3,
+            "wall_s": 6.4,
+            "used_bullets": 0
+          },
+          {
+            "id": "math_counting_and_probability_test_15",
+            "level": "Level 5",
+            "subject": "counting_and_probability",
+            "passed": true,
+            "pred": "96",
+            "calls": 2,
+            "wall_s": 2.27,
+            "used_bullets": 0
+          },
+          {
+            "id": "math_counting_and_probability_test_16",
+            "level": "Level 5",
+            "subject": "counting_and_probability",
+            "passed": true,
+            "pred": "1/10",
+            "calls": 3,
+            "wall_s": 11.4,
+            "used_bullets": 0
+          },
+          {
+            "id": "math_counting_and_probability_test_17",
+            "level": "Level 5",
+            "subject": "counting_and_probability",
+            "passed": true,
+            "pred": "40",
+            "calls": 3,
+            "wall_s": 12.37,
+            "used_bullets": 0
+          },
+          {
+            "id": "math_counting_and_probability_test_18",
+            "level": "Level 5",
+            "subject": "counting_and_probability",
+            "passed": true,
+            "pred": "161/36",
+            "calls": 2,
+            "wall_s": 2.54,
+            "used_bullets": 0
+          },
+          {
+            "id": "math_counting_and_probability_test_19",
+            "level": "Level 5",
+            "subject": "counting_and_probability",
+            "passed": false,
+            "pred": "1800",
+            "calls": 3,
+            "wall_s": 13.83,
+            "used_bullets": 0
+          },
+          {
+            "id": "math_counting_and_probability_test_20",
+            "level": "Level 4",
+            "subject": "counting_and_probability",
+            "passed": true,
+            "pred": "720",
+            "calls": 3,
+            "wall_s": 3.68,
+            "used_bullets": 0
+          },
+          {
+            "id": "math_counting_and_probability_test_22",
+            "level": "Level 4",
+            "subject": "counting_and_probability",
+            "passed": true,
+            "pred": "0.4",
+            "calls": 2,
+            "wall_s": 2.81,
+            "used_bullets": 0
+          },
+          {
+            "id": "math_counting_and_probability_test_23",
+            "level": "Level 3",
+            "subject": "counting_and_probability",
+            "passed": false,
+            "pred": "12",
+            "calls": 3,
+            "wall_s": 11.66,
+            "used_bullets": 0
+          },
+          {
+            "id": "math_counting_and_probability_test_25",
+            "level": "Level 5",
+            "subject": "counting_and_probability",
+            "passed": true,
+            "pred": "2/27",
+            "calls": 2,
+            "wall_s": 2.78,
+            "used_bullets": 0
+          },
+          {
+            "id": "math_counting_and_probability_test_26",
+            "level": "Level 4",
+            "subject": "counting_and_probability",
+            "passed": true,
+            "pred": "2",
+            "calls": 2,
+            "wall_s": 2.46,
+            "used_bullets": 0
+          },
+          {
+            "id": "math_counting_and_probability_test_29",
+            "level": "Level 5",
+            "subject": "counting_and_probability",
+            "passed": true,
+            "pred": "0.42129629629629617",
+            "calls": 2,
+            "wall_s": 3.08,
+            "used_bullets": 0
+          },
+          {
+            "id": "math_counting_and_probability_test_30",
+            "level": "Level 5",
+            "subject": "counting_and_probability",
+            "passed": true,
+            "pred": "1/3",
+            "calls": 2,
+            "wall_s": 3.71,
+            "used_bullets": 0
+          },
+          {
+            "id": "math_counting_and_probability_test_32",
+            "level": "Level 5",
+            "subject": "counting_and_probability",
+            "passed": false,
+            "pred": "0.5",
+            "calls": 3,
+            "wall_s": 9.82,
+            "used_bullets": 0
+          },
+          {
+            "id": "math_counting_and_probability_test_34",
+            "level": "Level 3",
+            "subject": "counting_and_probability",
+            "passed": false,
+            "pred": "24",
+            "calls": 3,
+            "wall_s": 4.66,
+            "used_bullets": 0
+          },
+          {
+            "id": "math_counting_and_probability_test_35",
+            "level": "Level 3",
+            "subject": "counting_and_probability",
+            "passed": true,
+            "pred": "0.11764705882352941",
+            "calls": 2,
+            "wall_s": 5.93,
+            "used_bullets": 0
+          },
+          {
+            "id": "math_number_theory_test_1",
+            "level": "Level 4",
+            "subject": "number_theory",
+            "passed": true,
+            "pred": "499",
+            "calls": 2,
+            "wall_s": 2.57,
+            "used_bullets": 0
+          },
+          {
+            "id": "math_number_theory_test_3",
+            "level": "Level 5",
+            "subject": "number_theory",
+            "passed": true,
+            "pred": "44",
+            "calls": 2,
+            "wall_s": 3.28,
+            "used_bullets": 0
+          },
+          {
+            "id": "math_number_theory_test_4",
+            "level": "Level 5",
+            "subject": "number_theory",
+            "passed": false,
+            "pred": "2002",
+            "calls": 5,
+            "wall_s": 22.16,
+            "used_bullets": 0
+          },
+          {
+            "id": "math_number_theory_test_5",
+            "level": "Level 4",
+            "subject": "number_theory",
+            "passed": false,
+            "pred": "None",
+            "calls": 5,
+            "wall_s": 15.72,
+            "used_bullets": 0
+          },
+          {
+            "id": "math_number_theory_test_7",
+            "level": "Level 5",
+            "subject": "number_theory",
+            "passed": false,
+            "pred": "150",
+            "calls": 3,
+            "wall_s": 6.88,
+            "used_bullets": 0
+          }
+        ]
+      }
+    },
+    "paired_card_free_vs_static": {
+      "n01_fixed": 7,
+      "n10_broken": 3,
+      "delta_pct": 13.33,
+      "mcnemar_exact_p": 0.34375
+    },
+    "disjoint_train_bullets_learned": []
+  },
+  "pooled_card_free_vs_static_cards_n46": {
+    "static_passed": 21,
+    "card_free_passed": 34,
+    "n": 46,
+    "delta_pct": 28.26,
+    "n01_fixed": 17,
+    "n10_broken": 4,
+    "mcnemar_exact_p": 0.007197
+  }
+}

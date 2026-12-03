@@ -77,6 +77,8 @@ class ReasonForgeTrace:
     recovered_from_disagreement: bool = False
     verified: bool = False
     repair_trajectories: list[dict[str, Any]] = field(default_factory=list)
+    used_bullet_ids: list[str] = field(default_factory=list)
+    card_free: bool = False
 
 
 _ANSWER_LINE_RE = re.compile(r"^\s*(?:FINAL[_\s]*)?ANSWER\s*[:=]\s*(.+?)\s*$", re.IGNORECASE)
@@ -696,6 +698,9 @@ async def solve_reasoning(
     deep: bool = False,
     enable_wave2: bool = True,
     max_pal_repairs: int = 1,
+    skill_forge: Optional[Any] = None,
+    card_free: bool = False,
+    active_repl_probe: bool = False,
     on_event: Optional[Callable[[dict[str, Any]], None]] = None,
 ) -> ReasonForgeTrace:
     """Solve a hard math, logic, combinatorics, probability, or constraint problem.
@@ -707,13 +712,28 @@ async def solve_reasoning(
       3. Streaming Wave-2 & Wave-3 early-abort with anti-anchoring + 50-digit `mpmath`/`numpy`
          numerical coordinate/optimization verification + multi-turn REPL repair on 0-PAL problems.
       4. 1-call Executable Verification Arbiter (with TIR self-repair) on close ties.
+      5. Optional `SkillForge` JIT environment discovery + ACE/GEPA self-curating playbook (`card_free=True`
+         bypasses static `_skill/cards/*.md` completely).
     """
     t0 = time.perf_counter()
-    trace = ReasonForgeTrace()
+    trace = ReasonForgeTrace(card_free=bool(card_free))
 
     lessons_block = memory.format_prompt_block(problem, domain="reason", limit=3)
     if lessons_block:
         trace.lessons_used = lessons_block.count("\n- [")
+
+    sf_block = ""
+    if skill_forge is not None and getattr(skill_forge, "enabled", False):
+        try:
+            _, sf_block, used_ids = await skill_forge.prepare_context(
+                problem,
+                domain="math",
+                client=client if active_repl_probe else None,
+                active_repl_probe=active_repl_probe,
+            )
+            trace.used_bullet_ids = list(used_ids)
+        except Exception:
+            sf_block = ""
 
     # Shared cached prefix across PAL streams so prompt cache hits cleanly!
     shared_sys = (
@@ -723,25 +743,35 @@ async def solve_reasoning(
     )
     if lessons_block:
         shared_sys += "\n\n" + lessons_block
+    if sf_block:
+        shared_sys += "\n\n" + sf_block
 
     math_sys = "You are an IMO/Putnam gold-medalist mathematician. Be rigorous, concise, and exact."
 
-    exemplar_block = skills.match_exemplars("pal_verify", problem, limit=1)
+    exemplar_block = "" if card_free else skills.match_exemplars("pal_verify", problem, limit=1)
     shared_user_prefix = f"PROBLEM:\n{problem.strip()}"
     if exemplar_block:
         shared_user_prefix += f"\n\n{exemplar_block}"
 
-    # Keep battle-tested v2 cards 100% unmodified in Wave 1!
+    # Keep battle-tested v2 cards unmodified by default; in card_free mode, bypass static cards completely!
     think_pal = 1200 if deep else 700
     think_ana = 2000 if deep else 1300
     pal_effort = None
 
-    wave1_roles = [
-        ("pal_exact", "pal", skills.card("pal_exact"), 0.25, 101, think_pal),
-        ("pal_skeptic", "pal", skills.card("pal_skeptic"), 0.45, 303, think_pal),
-        ("pal_alt_z3", "pal", skills.card("pal_alt_z3"), 0.60, 202, think_pal),
-        ("analytical", "analytical", skills.card("reason_analytical"), 0.40, 404, think_ana),
-    ][: max(1, num_wave1_streams)]
+    if card_free:
+        wave1_roles = [
+            ("pal_exact", "pal", "Write a concise exact Python 3 script (exact arithmetic: Fraction/SymPy/int) ending with `print(f\"ANSWER: {answer}\")`.", 0.25, 101, think_pal),
+            ("pal_skeptic", "pal", "Write an independent exact Python 3 script verifying all problem constraints directly, ending with `print(f\"ANSWER: {answer}\")`.", 0.45, 303, think_pal),
+            ("pal_alt_z3", "pal", "Solve via an alternative computational method (enumeration/DP/Z3/SymPy) ending with `print(f\"ANSWER: {answer}\")`.", 0.60, 202, think_pal),
+            ("analytical", "analytical", "Derive the exact closed-form answer analytically and end with `ANSWER: <value>`.", 0.40, 404, think_ana),
+        ][: max(1, num_wave1_streams)]
+    else:
+        wave1_roles = [
+            ("pal_exact", "pal", skills.card("pal_exact"), 0.25, 101, think_pal),
+            ("pal_skeptic", "pal", skills.card("pal_skeptic"), 0.45, 303, think_pal),
+            ("pal_alt_z3", "pal", skills.card("pal_alt_z3"), 0.60, 202, think_pal),
+            ("analytical", "analytical", skills.card("reason_analytical"), 0.40, 404, think_ana),
+        ][: max(1, num_wave1_streams)]
 
     def _make_w1_spec(
         name: str, kind: str, card_text: str, temp: float, seed: int, t_budget: int, extra_note: str = ""

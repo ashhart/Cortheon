@@ -47,11 +47,12 @@ from .progress import make_progress_callback
 from .reason_forge import ReasonForgeTrace
 from .replica_agent import ReplicaAgent, ReplicaConfig
 from .showdown import run_showdown
+from .skill_forge import SkillForge, discover_environment, format_playbook_table
 from .skill_loader import SkillPack
 from .spec_verify import solve_spec_verify
 from .think_forge import ThinkForgeTrace
 
-_VERSION = "2.7.0"
+_VERSION = "2.8.0"
 
 _STREAMS_HELP = (
     "Parallel verification streams (2, 4, or 8): "
@@ -83,6 +84,8 @@ def main(argv: Optional[list[str]] = None) -> None:
     p_solve.add_argument("--streams", type=int, default=4, help=_STREAMS_HELP)
     p_solve.add_argument("--deep", action="store_true")
     p_solve.add_argument("--no-memory", action="store_true")
+    p_solve.add_argument("--card-free", action="store_true", help="Bypass static prompt cards; use SkillForge JIT discovery + ACE/GEPA self-curated playbook")
+    p_solve.add_argument("--active-probe", action="store_true", help="Allow model-directed live sandbox REPL API/environment probing before solving")
     p_solve.add_argument("--record-flywheel", action="store_true", help="Auto-record verified Wave-2 rescue pairs to ~/.cortheon/flywheel.jsonl")
     p_solve.add_argument("--flywheel-path", default=None, help="Optional custom JSONL path for --record-flywheel")
     p_solve.add_argument("-q", "--quiet", action="store_true", help="Suppress live per-slot progress lines on stderr")
@@ -138,6 +141,18 @@ def main(argv: Optional[list[str]] = None) -> None:
 
     p_mem = sub.add_parser("memory", help="Inspect episodic reflexion memory")
     p_mem.add_argument("--limit", type=int, default=20)
+
+    p_skills = sub.add_parser(
+        "skills",
+        help="SkillForge: run live JIT OS-sandboxed API/AST/docs discovery or inspect/prune the ACE/GEPA self-curated playbook",
+    )
+    p_skills.add_argument("action", choices=["list", "discover", "prune"], default="list", nargs="?")
+    p_skills.add_argument("--prompt", default="", help="Optional prompt/module reference for `discover`")
+    p_skills.add_argument("--repo", default=None, help="Optional repo path for AST/llms.txt discovery or repo playbook")
+    p_skills.add_argument("--domain", default=None, help="Optional domain filter (math, code, repo, lean)")
+    p_skills.add_argument("--bullet-id", default=None, help="Bullet ID to prune when action=prune")
+    p_skills.add_argument("--playbook", default=None, help="Optional custom playbook JSON path")
+    p_skills.add_argument("--json", dest="as_json", action="store_true")
 
     p_inst = sub.add_parser(
         "install-commands",
@@ -562,6 +577,31 @@ def main(argv: Optional[list[str]] = None) -> None:
         mem.close()
         return
 
+    if args.cmd == "skills":
+        sf = SkillForge(playbook_path=args.playbook, repo_dir=args.repo)
+        if args.action == "discover":
+            disc = discover_environment(args.prompt, repo_dir=args.repo)
+            if args.as_json:
+                print(json.dumps(disc.to_dict(), indent=2))
+            else:
+                print(disc.format_prompt_block(max_chars=4000) or "(no live environment symbols discovered)")
+            return
+        if args.action == "prune":
+            if not args.bullet_id:
+                raise SystemExit("`cortheon skills prune` requires `--bullet-id <id>`")
+            ok = sf.playbook.prune_bullet(args.bullet_id)
+            if args.as_json:
+                print(json.dumps({"pruned": ok, "bullet_id": args.bullet_id}))
+            else:
+                print(f"[SkillForge] Pruned {args.bullet_id}: {ok}")
+            return
+        bullets = sf.playbook.list_bullets(domain=args.domain)
+        if args.as_json:
+            print(json.dumps([b.to_dict() for b in bullets], indent=2))
+        else:
+            print(format_playbook_table(bullets))
+        return
+
     if args.cmd == "solve":
         prompt = args.prompt
         if prompt.startswith("@"):
@@ -576,6 +616,8 @@ def main(argv: Optional[list[str]] = None) -> None:
                 num_streams=args.streams,
                 deep=args.deep,
                 enable_memory=not args.no_memory,
+                card_free=bool(args.card_free),
+                active_repl_probe=bool(args.active_probe),
                 record_flywheel=args.record_flywheel,
                 flywheel_path=Path(args.flywheel_path) if args.flywheel_path else None,
             )

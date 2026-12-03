@@ -1,6 +1,6 @@
 """Cortheon — Unified Consensus & Verification Runtime for Frozen Local Models."""
 
-__version__ = "2.7.0"
+__version__ = "2.8.0"
 
 from flash_forge.client import CompletionResult, ModelCapabilities, TensorFoldClient
 from flash_forge.code_forge import CodeCandidate, CodeForgeTrace, check_python_hygiene, detect_target_language
@@ -42,6 +42,21 @@ from flash_forge.lean_verify import (
 from flash_forge.reason_forge import ReasonForgeTrace
 from flash_forge.replica_agent import ReplicaAgent, ReplicaConfig, ReplicaResult
 from flash_forge.showdown import run_showdown
+from flash_forge.skill_forge import (
+    DiscoveryReport,
+    ParetoGateVerdict,
+    PlaybookStore,
+    ReplayBank,
+    ReplayCase,
+    SkillBullet,
+    SkillForge,
+    audit_bullet_hygiene,
+    discover_environment,
+    extract_ast_callgraph,
+    pareto_gate_bullet,
+    reflect_trace_delta,
+    run_active_repl_probe,
+)
 from flash_forge.spec_verify import SpecVerifyTrace, solve_spec_verify
 from flash_forge.think_forge import ThinkForgeTrace
 
@@ -131,4 +146,17 @@ __all__ = [
     "merge_adapter_weights",
     "merge_npz_adapters",
     "run_evolution_loop",
+    "DiscoveryReport",
+    "ParetoGateVerdict",
+    "PlaybookStore",
+    "ReplayBank",
+    "ReplayCase",
+    "SkillBullet",
+    "SkillForge",
+    "audit_bullet_hygiene",
+    "discover_environment",
+    "extract_ast_callgraph",
+    "pareto_gate_bullet",
+    "reflect_trace_delta",
+    "run_active_repl_probe",
 ]

@@ -247,6 +247,6 @@ def test_solve_lean_parallel_tir_repair_early_abort_and_mcp(monkeypatch: pytest.
     res_fail = asyncio.run(ff_fail.solve(prompt, force_mode="lean"))
     assert res_fail.mode == "lean"
     assert res_fail.verified is False
-    assert cortheon.__version__ == "2.7.0"
+    assert cortheon.__version__ == "2.8.0"
     assert hasattr(cortheon, "solve_lean")
     assert hasattr(cortheon, "run_repo_forge")

@@ -379,6 +379,7 @@ async def run_dev_forge(
     enable_clean_gate: bool = True,
     enable_redteam: bool = True,
     enable_thinking: bool = True,
+    skill_forge: Optional[Any] = None,
     on_event: Optional[Callable[[dict[str, Any]], None]] = None,
 ) -> DevForgeResult:
     """Run RepoForge v2: streaming parallel OS-sandboxed multi-file worktree racing + TIR self-repair."""
@@ -406,6 +407,33 @@ async def run_dev_forge(
     )
 
     lessons_block = memory.format_prompt_block(task, domain="code", limit=3)
+    sf_block = ""
+    try:
+        from .skill_forge import SkillForge, discover_local_docs, extract_ast_callgraph
+
+        if skill_forge is not None and getattr(skill_forge, "enabled", False):
+            _, sf_block, _ = await skill_forge.prepare_context(task, domain="repo", repo_dir=repo)
+        else:
+            # Deterministic 0-LLM AST symbol/call-graph + local llms.txt/AGENTS.md/README discovery
+            ast_map = extract_ast_callgraph(repo)
+            local_docs = discover_local_docs(repo)
+            extra_parts: list[str] = []
+            if ast_map.get("files"):
+                ast_lines = ["LIVE REPO AST SYMBOL & CALL GRAPH:"]
+                for fe in ast_map["files"][:12]:
+                    syms = "; ".join((fe.get("symbols") or [])[:10])
+                    imps = f" [imports: {', '.join((fe.get('imports') or [])[:6])}]" if fe.get("imports") else ""
+                    ast_lines.append(f"  - {fe['path']}{imps}: {syms}")
+                extra_parts.append("\n".join(ast_lines))
+            if local_docs:
+                doc_lines = ["LOCAL PROJECT DOCS / llms.txt:"]
+                for ld in local_docs[:2]:
+                    doc_lines.append(f"  [{ld['path']}]\n{ld['excerpt'][:400]}")
+                extra_parts.append("\n".join(doc_lines))
+            sf_block = "\n\n".join(extra_parts)
+    except Exception:
+        sf_block = ""
+
     shared_sys = (
         "You are a principal software engineer inside RepoForge, an automated OS-sandboxed multi-file worktree runtime.\n"
         "You NEVER guess file contents—you read exact code slices, identify cross-file invariants, emit exact multi-file "
@@ -413,6 +441,8 @@ async def run_dev_forge(
     )
     if lessons_block:
         shared_sys += "\n\n" + lessons_block
+    if sf_block:
+        shared_sys += "\n\n" + sf_block
 
     # ------------------------------------------------------------------
     # PHASE 2: Structured Recon & Polyglot Context Slicing

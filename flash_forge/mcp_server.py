@@ -40,7 +40,7 @@ from .skill_loader import SkillPack
 
 DEFAULT_UPSTREAM_URL = "http://127.0.0.1:8080/v1"
 SERVER_NAME = "cortheon"
-SERVER_VERSION = "2.7.0"
+SERVER_VERSION = "2.8.0"
 DEFAULT_PROTOCOL_VERSION = "2024-11-05"
 SUPPORTED_PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 
@@ -93,6 +93,11 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
                 "url": {
                     "type": "string",
                     "description": "Optional OpenAI-compatible upstream model URL override.",
+                },
+                "card_free": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "If true, bypass static prompt cards and rely on live OS-sandboxed JIT discovery + ACE/GEPA self-curated playbook.",
                 },
             },
             "required": ["prompt"],
@@ -191,6 +196,34 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
                 },
             },
             "required": ["prompt", "drafter_url", "verifier_url"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "cortheon_discover",
+        "description": (
+            "Run zero-LLM SkillForge live OS-sandboxed discovery (exact Python API signatures, "
+            "installed packages, polyglot toolchains, repo AST symbol/call-graph, local llms.txt/README) "
+            "and retrieve matching Pareto-curated self-evolved playbook bullets."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "prompt": {
+                    "type": "string",
+                    "default": "",
+                    "description": "Optional task prompt or module references to introspect live.",
+                },
+                "repo_path": {
+                    "type": "string",
+                    "description": "Optional repository path for AST symbol/call-graph and local docs discovery.",
+                },
+                "domain": {
+                    "type": "string",
+                    "default": "code",
+                    "description": "Optional playbook domain filter (math, code, repo, lean, general).",
+                },
+            },
             "additionalProperties": False,
         },
     },
@@ -814,12 +847,18 @@ class MCPServer:
             url = args.get("url")
             if url is not None and (not isinstance(url, str) or not url.strip()):
                 raise ValueError("cortheon_verify 'url' must be a non-empty string when provided")
-            return {
+            card_free = args.get("card_free", False)
+            if not isinstance(card_free, bool):
+                raise ValueError("cortheon_verify 'card_free' must be a boolean")
+            out_v: dict[str, Any] = {
                 "prompt": prompt,
                 "mode": mode,
                 "streams": streams,
                 "url": self._resolve_url(url),
             }
+            if card_free:
+                out_v["card_free"] = True
+            return out_v
 
         if tool_name == "cortheon_guard":
             repo_path = args.get("repo_path")
@@ -883,6 +922,22 @@ class MCPServer:
                 "drafter_streams": drafter_streams,
             }
 
+        if tool_name == "cortheon_discover":
+            prompt = args.get("prompt", "")
+            if not isinstance(prompt, str):
+                raise ValueError("cortheon_discover 'prompt' must be a string")
+            repo_path = args.get("repo_path")
+            if repo_path is not None and (not isinstance(repo_path, str) or not repo_path.strip()):
+                raise ValueError("cortheon_discover 'repo_path' must be a non-empty string when provided")
+            domain = args.get("domain", "code")
+            if not isinstance(domain, str) or not domain.strip():
+                raise ValueError("cortheon_discover 'domain' must be a non-empty string")
+            return {
+                "prompt": prompt,
+                "repo_path": repo_path.strip() if repo_path else None,
+                "domain": domain.strip(),
+            }
+
         raise ValueError(f"Unknown tool: {tool_name}")
 
     async def _dispatch_tool(
@@ -903,6 +958,7 @@ class MCPServer:
                 model=self.model,
                 api_key=self.api_key,
                 num_streams=args["streams"],
+                card_free=bool(args.get("card_free", False)),
             )
             force_mode = None if args["mode"] in (None, "auto") else args["mode"]
             async with FlashForge(cfg) as ff:
@@ -976,6 +1032,21 @@ class MCPServer:
                 api_key=self.api_key,
                 on_event=on_event,
             )
+
+        if tool_name == "cortheon_discover":
+            from .skill_forge import SkillForge
+
+            sf = SkillForge(repo_dir=args.get("repo_path"))
+            disc, prompt_block, used_ids = await sf.prepare_context(
+                args["prompt"],
+                domain=args["domain"],
+                repo_dir=args.get("repo_path"),
+            )
+            return {
+                "discovery": disc.to_dict(),
+                "playbook_bullet_ids": used_ids,
+                "formatted": prompt_block,
+            }
 
         raise ValueError(f"Unknown tool: {tool_name}")
 
