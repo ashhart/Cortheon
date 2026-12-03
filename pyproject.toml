@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cortheon"
-version = "2.6.0"
+version = "2.6.1"
 description = "Execution-verified parallel consensus (ReasonForge v5, CodeForge v9 polyglot compiler-clean TIR), Cortheon Evolve v2 multi-turn repair-trajectory LoRA + verified fuse, Live Web Cockpit, SpecVerify, polyglot HPC diff guard (SARIF + hooks), and MCP server for local models."
 readme = "README.md"
 requires-python = ">=3.11"

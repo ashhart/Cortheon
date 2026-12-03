@@ -5,6 +5,12 @@ All notable changes to Cortheon are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.6.1] - 2026-12-03
+
+### Fixed
+- **Fail-Closed `mode="think"` & `ForgeResult.verified` Propagation (`flash_forge/engine.py`, `tests/test_guard_and_mcp.py`):** Explicitly propagates `bool(ttrace.quant_verified)` into `ForgeResult.verified` for `mode="think"` (matching the `"done"` completion event) and changes `ForgeResult.verified`'s default from `True` to `False` (fail-closed), so MCP `cortheon_verify` callers no longer receive `verified: true` when a `think` quantitative check failed or was skipped.
+- **Polyglot Code-Block Fence Tag in `FlashForge.solve` (`flash_forge/engine.py`):** Formats compiled `CodeForge v9` answers with `trace.target_language` (e.g. `cpp`, `rust`, `fortran`, `c`, `go`) instead of hardcoding `python`.
+
 ## [2.6.0] - 2026-12-01
 
 ### Added
@@ -114,6 +120,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Universal Drop-In Proxy (`cortheon proxy`) & Automatic Death-Spiral Rescue:** OpenAI (`/v1/chat/completions`) and Anthropic (`/v1/messages`) proxy with transparent tool-turn passthrough and automatic `B=3` graveyard backtracking when agentic tool loops stall.
 - **Fresh-Clone Reproducibility & Statistics (`bench/fetch_datasets.py`, `bench/stats.py`):** Official dataset fetcher, exact McNemar p-values, Wilson confidence intervals, and full benchmark ledger (`BENCHMARKS.md`, `GETTING_STARTED.md`).
 
+[2.6.1]: https://github.com/ashhart/Cortheon/compare/v2.6.0...v2.6.1
 [2.6.0]: https://github.com/ashhart/Cortheon/compare/v2.5.0...v2.6.0
 [2.5.0]: https://github.com/ashhart/Cortheon/compare/v2.4.0...v2.5.0
 [2.4.0]: https://github.com/ashhart/Cortheon/compare/v2.3.1...v2.4.0

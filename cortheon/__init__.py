@@ -1,6 +1,6 @@
 """Cortheon — Unified Consensus & Verification Runtime for Frozen Local Models."""
 
-__version__ = "2.6.0"
+__version__ = "2.6.1"
 
 from flash_forge.client import CompletionResult, ModelCapabilities, TensorFoldClient
 from flash_forge.code_forge import CodeCandidate, CodeForgeTrace, check_python_hygiene, detect_target_language

@@ -1054,3 +1054,52 @@ def test_mcp_closed_stdout_pipe_cancels_inflight_call():
     asyncio.run(_run_scenario())
     assert cancelled_seen[0] is True
 
+
+def test_mcp_cortheon_verify_think_mode_reports_quant_verified_accurately(monkeypatch):
+    """Regression: `mode='think'` must propagate `ttrace.quant_verified` into ForgeResult.verified
+    (and MCP `cortheon_verify` output) instead of falling back to True when quant check failed/skipped."""
+    from flash_forge.client import ModelCapabilities
+    from flash_forge.engine import ForgeResult
+    from flash_forge.think_forge import ThinkForgeTrace
+
+    # Defense-in-depth: ForgeResult defaults fail-closed to verified=False
+    assert ForgeResult(mode="think", answer="draft").verified is False
+
+    async def _fake_probe(self):
+        return ModelCapabilities(model_id="mock-local", context_length=32768)
+
+    monkeypatch.setattr("flash_forge.client.TensorFoldClient.probe", _fake_probe)
+    server = MCPServer(default_url="http://127.0.0.1:19997/v1")
+
+    for quant_ok in (False, True):
+        async def _fake_think(**kwargs):
+            return ThinkForgeTrace(
+                final_answer=f"council synthesis (quant={quant_ok})",
+                quant_verified=quant_ok,
+            )
+
+        monkeypatch.setattr("flash_forge.engine.solve_open_ended", _fake_think)
+        resp = asyncio.run(
+            server.handle_request(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 901 if not quant_ok else 902,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "cortheon_verify",
+                        "arguments": {
+                            "prompt": "Compare Raft vs Paxos trade-offs for geo-replicated metadata.",
+                            "mode": "think",
+                            "streams": 2,
+                        },
+                    },
+                }
+            )
+        )
+        assert resp is not None and "result" in resp
+        assert resp["result"]["isError"] is False
+        payload = json.loads(resp["result"]["content"][0]["text"])
+        assert payload["mode"] == "think"
+        assert payload["verified"] is quant_ok
+
+

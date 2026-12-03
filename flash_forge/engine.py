@@ -45,7 +45,7 @@ class ForgeResult:
     wall_s: float = 0.0
     token_stats: dict[str, int] = field(default_factory=dict)
     lesson_learned: Optional[str] = None
-    verified: bool = True
+    verified: bool = False
     flywheel_recorded: bool = False
 
 
@@ -400,7 +400,8 @@ class FlashForge:
             flywheel_recorded = self._maybe_record_flywheel(prompt, trace)
             if flywheel_recorded:
                 _emit({"engine": "code", "event": "flywheel_recorded", "domain": "code"})
-            formatted = f"```python\n{trace.winner_code}\n```"
+            fence = getattr(trace, "target_language", None) or "python"
+            formatted = f"```{fence}\n{trace.winner_code}\n```"
             return ForgeResult(
                 mode="code",
                 answer=formatted,
@@ -423,13 +424,15 @@ class FlashForge:
                 deep=self.config.deep,
             )
             wall_s = time.perf_counter() - t0
-            _emit({"engine": "think", "event": "done", "elapsed_s": round(wall_s, 2), "verified": bool(ttrace.quant_verified), "summary": "council synthesis complete"})
+            think_verified = bool(ttrace.quant_verified)
+            _emit({"engine": "think", "event": "done", "elapsed_s": round(wall_s, 2), "verified": think_verified, "summary": "council synthesis complete"})
             return ForgeResult(
                 mode="think",
                 answer=ttrace.final_answer,
                 raw_trace=ttrace,
                 wall_s=wall_s,
                 token_stats=self.client.stats_dict(),
+                verified=think_verified,
             )
 
         # mode == "reason"
