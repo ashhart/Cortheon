@@ -1,0 +1,107 @@
+{
+  "suite": "cortheon_v210_real_oss_and_polyglot_battle_test",
+  "model": "Qwen3.6-35B-A3B-MLX-4bit",
+  "backend": "mlx_lm.server",
+  "hardware": "Apple Silicon M3 Ultra (local)",
+  "total_wall_s": 301.87,
+  "oss_chronicle_packaging": {
+    "repo": "pypa/packaging",
+    "head_sha": "1eb66ee",
+    "ok": true,
+    "commits_scanned": 5,
+    "proven_count": 1,
+    "rejected_count": 4,
+    "generated_suite_pytest_passed_on_head": true,
+    "wall_s": 119.93,
+    "sandbox_backend": "macos-seatbelt",
+    "proven_properties": [
+      {
+        "commit_sha": "0efe21aa",
+        "parent_sha": "46167dcd",
+        "commit_subject": "feat: expose syntax error details on InvalidRequirement and InvalidMarker (#1547)",
+        "test_name": "test_prop_0efe21aa",
+        "failed_on_buggy_parent": true,
+        "passed_on_head": true
+      }
+    ]
+  },
+  "polyglot_cpp20_perf": {
+    "language": "cpp",
+    "ok": true,
+    "speedup": 1799.02,
+    "baseline_ms": 37.9843,
+    "winner_ms": 0.0211,
+    "winner_name": "math_closed_form",
+    "wall_s": 30.109,
+    "sandbox_backend": "macos-seatbelt",
+    "num_equivalent": 4,
+    "candidates": [
+      {
+        "name": "algo_drop",
+        "equivalent": true,
+        "speedup": 320.24,
+        "candidate_ms": 0.117,
+        "repaired": false
+      },
+      {
+        "name": "cache_locality",
+        "equivalent": true,
+        "speedup": 1.0,
+        "candidate_ms": 37.7158,
+        "repaired": false
+      },
+      {
+        "name": "math_closed_form",
+        "equivalent": true,
+        "speedup": 1799.02,
+        "candidate_ms": 0.0211,
+        "repaired": false
+      },
+      {
+        "name": "zero_alloc_tight",
+        "equivalent": true,
+        "speedup": 1.0,
+        "candidate_ms": 37.9185,
+        "repaired": false
+      }
+    ]
+  },
+  "polyglot_cpp20_prune": {
+    "language": "cpp",
+    "ok": true,
+    "baseline_sloc": 30,
+    "final_sloc": 6,
+    "lines_deleted": 24,
+    "reduction_pct": 80.0,
+    "deleted_symbols": [
+      "pricing.hpp:dead_same_line_helper",
+      "pricing.hpp:dead_legacy_rebate_v1",
+      "pricing.hpp:dead_legacy_fx_convert",
+      "pricing.hpp:DeadLegacyInvoiceBuffer"
+    ],
+    "verify_ok": true,
+    "wall_s": 2.615,
+    "sandbox_backend": "macos-seatbelt"
+  },
+  "unified_auto_forge": {
+    "ok": true,
+    "stages_run": [
+      "skill_discover",
+      "repo_fix",
+      "guard",
+      "prune",
+      "invariants"
+    ],
+    "blocked_reason": "",
+    "hardware_policy": "single_gpu (preset_single_gpu_conservative): c2=1.10x, c4=1.52x; streams(R=4, T=3, C=2, Perf=2); unoracled_code=direct_code",
+    "repo_fix_ok": true,
+    "guard_proven_bugs": 0,
+    "prune_reduction_pct": 52.17,
+    "invariants_proven": 2,
+    "invariants_refuted": 0,
+    "applied_files": [
+      "vault.py"
+    ],
+    "wall_s": 148.838
+  }
+}

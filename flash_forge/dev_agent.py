@@ -119,6 +119,11 @@ class DevForgeResult:
     sandbox_backend_used: str = ""
     repair_trajectories: list[dict[str, Any]] = field(default_factory=list)
 
+    def to_dict(self) -> dict[str, Any]:
+        from dataclasses import asdict
+
+        return asdict(self)
+
 
 # Public RepoForge v2 alias (100% backward compatible with DevForgeResult)
 RepoForgeResult = DevForgeResult
@@ -166,6 +171,22 @@ def _worktree_rank_key(c: WorktreeCandidate) -> tuple[int, int, int, int, int, f
     )
 
 
+_SECRET_ENV_RE = re.compile(
+    r"(?:API_KEY|ACCESS_KEY|SECRET|TOKEN|PASSWORD|PASSWD|CREDENTIAL|PRIVATE_KEY|AUTH|COOKIE|SESSION_ID)",
+    re.IGNORECASE,
+)
+
+
+def _scrub_shell_env(base_env: dict[str, str]) -> dict[str, str]:
+    """Strip credentials/secrets from subprocess env while keeping toolchain/runtime paths intact."""
+    clean: dict[str, str] = {}
+    for k, v in base_env.items():
+        if _SECRET_ENV_RE.search(k):
+            continue
+        clean[k] = v
+    return clean
+
+
 def _run_shell(
     cmd: str,
     cwd: Path,
@@ -173,13 +194,14 @@ def _run_shell(
     *,
     sandbox: bool = True,
     writable_root: Optional[Path] = None,
+    strict_sandbox: bool = False,
 ) -> ExecResult:
     """Execute a verification shell command inside an ephemeral worktree, OS-sandboxed by default."""
     t0 = time.perf_counter()
     backend = sandbox_backend(unsafe_no_sandbox=not sandbox)
     work_root = (writable_root or cwd).resolve()
 
-    env = dict(os.environ)
+    env = _scrub_shell_env(dict(os.environ))
     tmp_sub = work_root / ".cortheon_wt_tmp"
     tmp_sub.mkdir(parents=True, exist_ok=True)
     env["TMPDIR"] = str(tmp_sub)
@@ -210,6 +232,22 @@ def _run_shell(
                 "--chdir", str(cwd.resolve()),
                 "sh", "-c", cmd,
             ]
+        elif strict_sandbox:
+            return ExecResult(
+                ok=False,
+                returncode=-1,
+                stdout="",
+                stderr="Strict OS sandbox requested but `bwrap` binary is unavailable.",
+                elapsed_s=time.perf_counter() - t0,
+            )
+    elif strict_sandbox and sandbox:
+        return ExecResult(
+            ok=False,
+            returncode=-1,
+            stdout="",
+            stderr=f"Strict OS sandbox required but backend is `{backend}`.",
+            elapsed_s=time.perf_counter() - t0,
+        )
 
     def _exec_argv(run_argv: list[str]) -> ExecResult:
         proc: Optional[subprocess.Popen[str]] = None
@@ -255,9 +293,11 @@ def _run_shell(
 
     try:
         res = _exec_argv(argv)
-        # On restricted Linux containers where bwrap cannot create user/net namespaces, degrade cleanly.
+        # On restricted Linux containers where bwrap cannot create user/net namespaces, degrade cleanly
+        # ONLY when `strict_sandbox=False` (MCP / untrusted callers set `strict_sandbox=True` to fail closed!).
         if (
-            backend == "linux-bwrap"
+            not strict_sandbox
+            and backend == "linux-bwrap"
             and not res.ok
             and ("bwrap:" in res.stderr or "Creating new namespace failed" in res.stderr)
         ):
@@ -277,6 +317,7 @@ def _eval_candidate_in_worktree(
     timeout_s: float = 30.0,
     *,
     sandbox: bool = True,
+    strict_sandbox: bool = False,
     enable_clean_gate: bool = True,
 ) -> None:
     """Apply candidate's PatchOps inside a fresh detached git worktree and run OS-sandboxed verify_cmd."""
@@ -311,7 +352,7 @@ def _eval_candidate_in_worktree(
         cand.diff_text = git_diff_worktree(wt)
 
         # Run repository verify command inside the OS sandbox
-        res = _run_shell(verify_cmd, wt, timeout_s=timeout_s, sandbox=sandbox, writable_root=wt)
+        res = _run_shell(verify_cmd, wt, timeout_s=timeout_s, sandbox=sandbox, writable_root=wt, strict_sandbox=strict_sandbox)
         cand.verify_ok = res.ok
         cand.elapsed_s = res.elapsed_s
         combined_out = ((res.stdout or "") + "\n" + (res.stderr or "")).strip()
@@ -326,7 +367,7 @@ def _eval_candidate_in_worktree(
             rt_file = wt / "_ff_redteam_test.py"
             rt_file.write_text(extra_test_code, encoding="utf-8")
             rt_cmd = f"{sys.executable} -m pytest -q _ff_redteam_test.py"
-            rt_res = _run_shell(rt_cmd, wt, timeout_s=min(20.0, timeout_s), sandbox=sandbox, writable_root=wt)
+            rt_res = _run_shell(rt_cmd, wt, timeout_s=min(20.0, timeout_s), sandbox=sandbox, writable_root=wt, strict_sandbox=strict_sandbox)
             cand.redteam_ok = rt_res.ok
             rt_out = ((rt_res.stdout or "") + "\n" + (rt_res.stderr or "")).strip()
             cand.redteam_output = rt_out[-1200:] if len(rt_out) > 1200 else rt_out
@@ -373,6 +414,7 @@ async def run_dev_forge(
     apply_winner: bool = False,
     timeout_s: float = 30.0,
     sandbox: bool = True,
+    strict_sandbox: bool = False,
     max_repairs: int = 1,
     max_wave1_repairs_total: int = 2,
     early_abort_on_consensus: bool = True,
@@ -398,9 +440,33 @@ async def run_dev_forge(
     _emit_event(on_event, {"engine": "repo", "event": "start", "streams": num_streams, "sandbox": sb_used})
 
     # ------------------------------------------------------------------
-    # PHASE 1: Deterministic Recon (Repo Map + Baseline Verify Status)
+    # PHASE 1: Deterministic Recon (Repo Map + Baseline Verify Status in disposable worktree)
     # ------------------------------------------------------------------
-    baseline_res = await asyncio.to_thread(_run_shell, verify_cmd, repo, timeout_s, sandbox=sandbox, writable_root=repo)
+    def _run_baseline_disposable() -> ExecResult:
+        wt_base = Path(tempfile.mkdtemp(prefix="ff_repo_base_"))
+        try:
+            subprocess.run(
+                ["git", "worktree", "add", "--detach", str(wt_base), "HEAD"],
+                cwd=str(repo),
+                check=True,
+                capture_output=True,
+            )
+            return _run_shell(verify_cmd, wt_base, timeout_s, sandbox=sandbox, writable_root=wt_base, strict_sandbox=strict_sandbox)
+        except Exception as exc:
+            if strict_sandbox:
+                return ExecResult(
+                    ok=False,
+                    returncode=-1,
+                    stdout="",
+                    stderr=f"Strict sandbox baseline worktree failed: {exc}",
+                    elapsed_s=0.0,
+                )
+            return _run_shell(verify_cmd, repo, timeout_s, sandbox=sandbox, writable_root=repo, strict_sandbox=strict_sandbox)
+        finally:
+            subprocess.run(["git", "worktree", "remove", "--force", str(wt_base)], cwd=str(repo), capture_output=True)
+            shutil.rmtree(wt_base, ignore_errors=True)
+
+    baseline_res = await asyncio.to_thread(_run_baseline_disposable)
     baseline_summary = (
         f"BASELINE `{verify_cmd}` -> exit={baseline_res.returncode}\n"
         + ((baseline_res.stdout + "\n" + baseline_res.stderr).strip()[-1400:])
@@ -567,6 +633,7 @@ async def run_dev_forge(
             None,
             timeout_s,
             sandbox=sandbox,
+            strict_sandbox=strict_sandbox,
             enable_clean_gate=enable_clean_gate,
         )
         if cand.verify_ok:

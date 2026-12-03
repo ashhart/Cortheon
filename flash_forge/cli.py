@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Optional
 
 
+from .auto_forge import AutoForgeConfig, run_auto_forge
 from .client import TensorFoldClient
 from .code_forge import CodeForgeTrace
 from .dev_agent import run_dev_forge
@@ -58,7 +59,7 @@ from .skill_loader import SkillPack
 from .spec_verify import solve_spec_verify
 from .think_forge import ThinkForgeTrace
 
-_VERSION = "2.9.0"
+_VERSION = "2.10.0"
 
 _STREAMS_HELP = (
     "Parallel verification streams (2, 4, or 8): "
@@ -235,7 +236,7 @@ def main(argv: Optional[list[str]] = None) -> None:
 
     p_mcp = sub.add_parser(
         "mcp",
-        help="Run zero-dependency stdio MCP server exposing cortheon_verify, cortheon_guard, cortheon_spec_verify, cortheon_discover, cortheon_god, and cortheon_doctor",
+        help="Run zero-dependency stdio MCP server exposing cortheon_verify, cortheon_guard, cortheon_spec_verify, cortheon_discover, cortheon_god, cortheon_auto, and cortheon_doctor",
     )
     p_mcp.add_argument("--url", default=None, help="Default upstream OpenAI-compatible URL (or set CORTHEON_URL)")
     p_mcp.add_argument("--api-key", default=None)
@@ -243,27 +244,60 @@ def main(argv: Optional[list[str]] = None) -> None:
 
     p_god = sub.add_parser(
         "god",
-        help="God-Mode Suite: perf (100x speedup racing), prune (safe codebase deletion), chronicle (git bugs -> property tests), invariants (Z3 proofs/counterexamples)",
+        help="Polyglot God-Mode Suite: perf (Python/C++/C/Rust/Go 100x racing), prune (polyglot safe deletion), chronicle (git bugs -> property tests), invariants (Z3 proofs/counterexamples)",
     )
     p_god.add_argument("action", choices=["perf", "prune", "chronicle", "invariants"])
     p_god.add_argument("--url", default="http://127.0.0.1:8080/v1")
     p_god.add_argument("--api-key", default=None)
     p_god.add_argument("--model", default=None)
-    p_god.add_argument("--file", default=None, help="Target Python source file (for `perf` and `invariants`)")
-    p_god.add_argument("--harness", default=None, help="Equivalence + benchmark harness Python file (for `perf`)")
+    p_god.add_argument("--file", default=None, help="Target source file (for `perf` and `invariants`)")
+    p_god.add_argument("--harness", default=None, help="Equivalence + benchmark harness file (for `perf`)")
+    p_god.add_argument("--lang", choices=["auto", "python", "cpp", "c", "rust", "go"], default="auto", help="Language override (for `perf`)")
     p_god.add_argument("--repo", default=".", help="Target git repository (for `prune` and `chronicle`)")
     p_god.add_argument("--verify", default="pytest -q", help="Verification shell command (for `prune`)")
-    p_god.add_argument("--streams", type=int, default=4, help="Parallel streams (for `perf`)")
+    p_god.add_argument("--ext", nargs="+", default=None, help="Optional file extensions to prune (e.g. .cpp .hpp .rs .go .py)")
+    p_god.add_argument("--pathspec", default=None, help="Optional git pathspec filter (for `chronicle`)")
+    p_god.add_argument("--streams", type=int, default=0, help="Parallel streams for `perf` (0 = hardware-aware auto)")
+    p_god.add_argument("--hardware-profile", choices=["auto", "single_gpu", "multi_gpu", "api"], default="auto", help="Hardware topology profile for auto concurrency sizing")
     p_god.add_argument("--trials", type=int, default=5, help="Benchmark timing trials (for `perf`)")
     p_god.add_argument("--max-commits", type=int, default=8, help="Max historical bug-fix commits to mine (for `chronicle`)")
     p_god.add_argument("--max-invariants", type=int, default=5, help="Max implicit invariants to prove/refute (for `invariants`)")
-    p_god.add_argument("--no-llm", action="store_true", help="Phase-1 deterministic AST delta-debugging only (for `prune`)")
+    p_god.add_argument("--no-llm", action="store_true", help="Phase-1 deterministic polyglot delta-debugging only (for `prune`)")
     p_god.add_argument("--guard", action="store_true", help="Also run `cortheon guard` adversarial equivalence check (for `prune`)")
     p_god.add_argument("--apply", action="store_true", help="Apply proven winner back to disk (for `perf` and `prune`)")
     p_god.add_argument("--out", default=None, help="Write generated output file (e.g. property test suite for `chronicle`)")
     p_god.add_argument("--thinking", action="store_true", help="Allow reasoning/thinking tokens on hybrid thinking backends")
     p_god.add_argument("-q", "--quiet", action="store_true")
     p_god.add_argument("--json", dest="as_json", action="store_true")
+
+    p_auto = sub.add_parser(
+        "auto",
+        help="Unified autonomous pipeline chaining SkillForge -> RepoForge v2 -> Guard -> Polyglot God-Mode",
+    )
+    p_auto.add_argument("--repo", default=".", help="Target git repository path")
+    p_auto.add_argument("--verify", default="pytest -q", help="Shell verification command")
+    p_auto.add_argument("--task", default=None, help="Optional RepoForge v2 multi-file engineering task")
+    p_auto.add_argument("--url", default="http://127.0.0.1:8080/v1")
+    p_auto.add_argument("--api-key", default=None)
+    p_auto.add_argument("--model", default=None)
+    p_auto.add_argument("--no-guard", action="store_true", help="Skip `cortheon guard` adversarial diff gate")
+    p_auto.add_argument("--perf-file", default=None, help="Optional source file for PerfForge speedup stage")
+    p_auto.add_argument("--perf-harness", default=None, help="Optional harness file for PerfForge speedup stage")
+    p_auto.add_argument("--perf-lang", choices=["auto", "python", "cpp", "c", "rust", "go"], default="auto")
+    p_auto.add_argument("--prune", action="store_true", help="Run polyglot PruneForge dead-code deletion stage")
+    p_auto.add_argument("--prune-no-llm", action="store_true", help="Deterministic AST/brace prune only")
+    p_auto.add_argument("--chronicle", action="store_true", help="Run ChronicleForge git-history property test synthesis")
+    p_auto.add_argument("--chronicle-max-commits", type=int, default=5)
+    p_auto.add_argument("--chronicle-pathspec", default=None)
+    p_auto.add_argument("--chronicle-out", default=None)
+    p_auto.add_argument("--invariants-file", default=None, help="Optional Python file for Z3 InvariantForge stage")
+    p_auto.add_argument("--invariants-max", type=int, default=5)
+    p_auto.add_argument("--streams", type=int, default=0, help="Parallel streams override (0 = hardware-aware auto)")
+    p_auto.add_argument("--hardware-profile", choices=["auto", "single_gpu", "multi_gpu", "api"], default="auto")
+    p_auto.add_argument("--apply", action="store_true", help="Apply guard-verified edits to disk")
+    p_auto.add_argument("--thinking", action="store_true")
+    p_auto.add_argument("-q", "--quiet", action="store_true")
+    p_auto.add_argument("--json", dest="as_json", action="store_true")
 
     p_dpo = sub.add_parser(
         "export-dpo",
@@ -646,7 +680,10 @@ def main(argv: Optional[list[str]] = None) -> None:
                         client,
                         base_src,
                         harn_src,
-                        num_streams=args.streams,
+                        language=args.lang,
+                        file_path=args.file,
+                        num_streams=args.streams if args.streams > 0 else None,
+                        hardware_profile=args.hardware_profile,
                         trials=args.trials,
                         enable_thinking=args.thinking,
                         on_event=on_event,
@@ -657,7 +694,7 @@ def main(argv: Optional[list[str]] = None) -> None:
                     print(json.dumps(res.to_dict(), indent=2))
                 else:
                     print(
-                        f"[PerfForge] ok={res.ok} speedup={res.speedup:.2f}x "
+                        f"[PerfForge:{res.language}] ok={res.ok} speedup={res.speedup:.2f}x "
                         f"({res.baseline_ms:.3f}ms -> {res.winner_ms:.3f}ms) "
                         f"winner={res.winner_name} wall={res.wall_s:.2f}s sandbox={res.sandbox_backend}"
                     )
@@ -671,6 +708,7 @@ def main(argv: Optional[list[str]] = None) -> None:
                         args.repo,
                         args.verify,
                         client=None,
+                        extensions=args.ext,
                         apply_winner=args.apply,
                         enable_semantic_consolidation=False,
                         enable_guard_check=False,
@@ -683,6 +721,7 @@ def main(argv: Optional[list[str]] = None) -> None:
                             args.repo,
                             args.verify,
                             client=client,
+                            extensions=args.ext,
                             apply_winner=args.apply,
                             enable_semantic_consolidation=True,
                             enable_guard_check=args.guard,
@@ -708,6 +747,7 @@ def main(argv: Optional[list[str]] = None) -> None:
                         client,
                         args.repo,
                         max_commits=args.max_commits,
+                        pathspec=args.pathspec,
                         enable_thinking=args.thinking,
                         on_event=on_event,
                     )
@@ -755,6 +795,58 @@ def main(argv: Optional[list[str]] = None) -> None:
                 return
 
         asyncio.run(_run_god())
+        return
+
+    if args.cmd == "auto":
+        async def _run_auto() -> None:
+            _, on_event = make_progress_callback(quiet=args.quiet)
+            cfg = AutoForgeConfig(
+                repo_dir=args.repo,
+                verify_cmd=args.verify,
+                task=args.task,
+                enable_guard=not args.no_guard,
+                perf_file=args.perf_file,
+                perf_harness=args.perf_harness,
+                perf_language=args.perf_lang,
+                enable_prune=bool(args.prune),
+                prune_no_llm=bool(args.prune_no_llm),
+                enable_chronicle=bool(args.chronicle),
+                chronicle_max_commits=args.chronicle_max_commits,
+                chronicle_pathspec=args.chronicle_pathspec,
+                chronicle_out=args.chronicle_out,
+                invariants_file=args.invariants_file,
+                invariants_max=args.invariants_max,
+                num_streams=args.streams,
+                hardware_profile=args.hardware_profile,
+                apply=bool(args.apply),
+                enable_thinking=bool(args.thinking),
+            )
+            needs_llm = bool(
+                args.task
+                or (not args.no_guard)
+                or (args.perf_file and args.perf_harness)
+                or (args.prune and not args.prune_no_llm)
+                or args.chronicle
+                or args.invariants_file
+            )
+            if needs_llm:
+                async with TensorFoldClient(base_url=args.url, api_key=args.api_key, model=args.model) as client:
+                    await client.probe()
+                    res = await run_auto_forge(client, cfg, on_event=on_event)
+            else:
+                res = await run_auto_forge(None, cfg, on_event=on_event)
+            if args.as_json:
+                print(json.dumps(res.to_dict(), indent=2))
+            else:
+                print(
+                    f"[AutoForge] ok={res.ok} stages={','.join(res.stages_run)} "
+                    f"applied={len(res.applied_files)} wall={res.wall_s:.2f}s"
+                    + (f" blocked={res.blocked_reason}" if res.blocked_reason else "")
+                )
+            if not res.ok:
+                sys.exit(1)
+
+        asyncio.run(_run_auto())
         return
 
     if args.cmd == "solve":
@@ -809,7 +901,6 @@ def main(argv: Optional[list[str]] = None) -> None:
 
     if args.cmd == "agent":
         async def _run_agent() -> None:
-            from .client import TensorFoldClient
             async with FlashForge(ForgeConfig(base_url=args.url)) as ff:
                 ref_client = None
                 if args.referee_url:

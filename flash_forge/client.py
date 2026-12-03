@@ -579,6 +579,14 @@ class TensorFoldClient:
                         if r2 and not reasoning:
                             reasoning = r2
 
+            if content and spec.json_schema is None and spec.guided_choice is None:
+                from .stray_rescue import rescue_stray_tool_calls
+
+                rescued = rescue_stray_tool_calls(content)
+                if rescued.rescued_count > 0:
+                    content = rescued.text
+                    self.total_stray_rescues = getattr(self, "total_stray_rescues", 0) + rescued.rescued_count
+
             return CompletionResult(
                 content=content,
                 reasoning=reasoning,

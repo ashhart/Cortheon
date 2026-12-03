@@ -5,6 +5,27 @@ All notable changes to Cortheon are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.10.0] - 2026-12-03
+
+### Added
+- **Polyglot God-Mode Suite (Python + C++20 + C + Rust + Go) (`flash_forge/god_mode.py`, `tests/test_polyglot_god_and_auto.py`):**
+  - **Polyglot `PerfForge` (`--lang auto|python|cpp|c|rust|go`):** Compiles & executes native C++20 (`clang++`/`g++ -std=c++20 -O2`), C (`clang`/`gcc -O2`), Rust (`rustc -O`), and Go (`go build`) kernels paired with a compiled harness inside Cortheon's OS sandbox (`macos-seatbelt` / `linux-bwrap`), enforcing identical `EQ_DIGEST` + `BENCH_OUT` across every single trial, rejecting duplicate/non-positive/non-finite `BENCH_MS` or protocol-marker spoofing, and racing 4 compiled systems optimization strategies with inline compiler/mismatch TIR repair.
+  - **Polyglot `PruneForge` (Python + C/C++/Rust/Go/JS/TS):** Adds string/comment-aware character-offset brace-block extraction (safely pruning `int dead() { ... }` even when sharing a line with `int live() { ... }`), NUL-delimited `git status --porcelain -z -uall` working-tree snapshotting (preserving deletions and uncommitted tests without polluting the user's repo), symlink/path-traversal refusal, and source-only Phase-2 consolidation gating.
+  - **Real-OSS `ChronicleForge` (`--pathspec`):** Uses `git log --no-merges`, filters non-test source diffs, auto-adds `src/` + `.` to `sys.path`, injects compact `HEAD` module/signature context, and requires structured execution evidence (`__FF_CHRONICLE_START__` + real exception/assertion) so checkout/import/sandbox errors can never falsely count as historical regressions.
+  - **Hardened `InvariantForge`:** Enforces `_z3_sat_calls >= 1` + real target execution for `REFUTED` and `_z3_add_calls >= 1` + `_z3_unsat_calls >= 1` for `PROVEN`, plus Z3 `m.eval(var, model_completion=True).as_long()` guidance.
+- **Unified Autonomous Pipeline (`cortheon auto`, `flash_forge/auto_forge.py`, SDK `run_auto_forge`, MCP `cortheon_auto`):**
+  - Chains `SkillForge` JIT discovery → hardware-aware concurrency policy → `RepoForge v2` multi-file patch racing → `cortheon guard` zero-FP diff gate (fail-closed before any downstream stage or file write) → Polyglot `PerfForge`, `PruneForge`, `ChronicleForge`, and Z3 `InvariantForge` in one command.
+- **Hardware-Aware Concurrency Routing & Stray Tool-Call Rescue (`flash_forge/hardware.py`, `flash_forge/stray_rescue.py`, adapted with credit from [`Maxrio9/loopcd-cortheon`](https://github.com/Maxrio9/loopcd-cortheon) by `@Maxrio9` and TensorFold Patch 0050 by `@CaryPalmerr`, MIT):**
+  - Adds `ScalingCurve`, `ParallelismPolicy`, `infer_hardware_profile`, `build_parallelism_policy`, and `probe_live_scaling` (`--hardware-profile auto|single_gpu|multi_gpu|api`) sizing `PerfForge` and `cortheon auto` streams automatically to avoid saturating single local GPUs.
+  - Adds defense-in-depth `rescue_stray_tool_calls` across `TensorFoldClient` and Polyglot God-Mode code extraction (recovering `<tool_call>` blocks, inline tool JSON envelopes, leaked Inkling control tokens, and glued Python while preserving existing fenced blocks and structured JSON replies).
+- **Adversarial Security & Soundness Hardening (audited across 3 rounds with `codex-cli 0.169.0`):**
+  - Scrubs secret/credential env vars in `_run_shell` (`flash_forge/dev_agent.py`), adds fail-closed `strict_sandbox=True` propagation across MCP `RepoForge v2` / `PruneForge` / `AutoForge`, pins `CORTHEON_URL` and blocks non-loopback unpinned per-call URL overrides across all MCP tools, and enforces a strict bare-runner allowlist + flag denylist on MCP `verify_cmd`.
+- **Live Real-OSS + Polyglot C++20 + `cortheon auto` Battle-Test Receipt (`results/god_mode_v210_real_oss_and_polyglot_qwen36_35b.json`, `Qwen3.6-35B-A3B-MLX-4bit`, `macos-seatbelt`, `301.9s` total):**
+  - *Real OSS `pypa/packaging@1eb66ee` (`ChronicleForge`):* Dual-proven upstream commit `0efe21aa` (`parent 46167dcd`, `1/5` proven, `0` FP), generated `pytest` suite `PASS` on `HEAD`.
+  - *Polyglot C++20 `PerfForge` (`clang++ -std=c++20 -O2`, `N=18,000`):* **`1,799.02×` proven bit-exact speedup** (`37.984ms → 0.021ms`, `4/4` equivalent streams, 5-trial deterministic verification; `algo_drop` `320.24×`, `math_closed_form` `1,799.02×`).
+  - *Polyglot C++20 `PruneForge` (`0` LLM calls):* **`30 → 6 SLOC` (`−80.0%`, `−24` lines)** in `2.62s`, safely pruning a same-line dead function while preserving its live neighbor.
+  - *Unified `cortheon auto` (`vault_auto`):* **`ok=True`** across all 5 stages (`skill_discover → repo_fix → guard [0 bugs] → prune [−52.2%] → invariants [2 Z3 PROVEN]`) with `single_gpu` hardware policy auto-sizing.
+
 ## [2.9.0] - 2026-12-03
 
 ### Added

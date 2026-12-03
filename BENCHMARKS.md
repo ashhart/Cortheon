@@ -93,6 +93,17 @@ Complete live proof of all four autonomous verification engines in [`results/god
 | **`ChronicleForge`** (`cortheon god chronicle`) | `billing_history` (`4` historical bug-fix commits) | **`3/4` dual-proven** property tests | Every emitted test **FAILED on buggy parent** + **PASSED on HEAD**; generated `pytest` suite passed on `HEAD` | `49.5s` |
 | **`InvariantForge`** (`cortheon god invariants`) | `escrow_math` (`4` financial/cap functions) | **`3 PROVEN` + `1 REFUTED`** (`1` unproven) | `3` `z3_unsat` theorems + `1` `z3_sat_exec_confirmed` counterexample (`transfer_cents(0,-1,0)->(0,-1)`, `0` FP) | `63.0s` |
 
+### 1g. Live `v2.10.0` Battle-Test: Real OSS (`pypa/packaging`), Polyglot C++20 & Unified `cortheon auto` (`Qwen3.6-35B-A3B-MLX-4bit`)
+
+Live end-to-end validation of Polyglot God-Mode (compiled C++20), real-world open-source git mining (`pypa/packaging`), and the unified `cortheon auto` pipeline with `hardware.py` (`single_gpu` policy) + `stray_rescue.py` adapted from [`Maxrio9/loopcd-cortheon`](https://github.com/Maxrio9/loopcd-cortheon) ([`results/god_mode_v210_real_oss_and_polyglot_qwen36_35b.json`](results/god_mode_v210_real_oss_and_polyglot_qwen36_35b.json), `301.9s` total, `macos-seatbelt`):
+
+| Engine / Pipeline | Target | Verified Outcome | Mechanical Gate & Proof Details | Wall |
+|---|---|---|---|---:|
+| **Real OSS `ChronicleForge`** | **`pypa/packaging@1eb66ee`** (`src/packaging`, `5` commits) | **`1/5` dual-proven** (`0efe21aa`, `0` FP) | Failed cleanly on PyPA parent `46167dcd` + generated `pytest` suite PASSED on PyPA `HEAD` | `119.9s` |
+| **Polyglot C++20 `PerfForge`** | `count_subarrays_sum` (`clang++ -std=c++20 -O2`, `N=18,000`) | **`1,799.02×` speedup** (`37.984ms → 0.021ms`) | `4/4` bit-exact equivalent streams (`EQ_DIGEST` + `BENCH_OUT` identical across all 5 trials) | `30.1s` |
+| **Polyglot C++20 `PruneForge`** | `cpp20_engine` (`clang++ -std=c++20 -O2 -Wall -Wextra`) | **`−80.0%` SLOC** (`30 → 6`, `−24` lines) | `0` LLM calls; char-span `ddmin` deleted same-line dead function while keeping live neighbor | `2.6s` |
+| **Unified `cortheon auto`** | `vault_auto` (5 chained stages, `single_gpu` policy) | **`ok=True` (5/5 stages)** | `skill_discover` → `repo_fix` → `guard (0 bugs)` → `prune (−52.2%)` → `invariants (2 Z3 PROVEN)` | `148.8s` |
+
 ---
 
 ## 2. Compute-Matched `CodeForge v7` & `v8` Ablation on Official `LiveCodeBench v6 Hard` (32/32 Paired ABC Hard, `GLM-5.3-Flash-TFQ3`)

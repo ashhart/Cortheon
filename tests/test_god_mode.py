@@ -505,7 +505,7 @@ def check_invariant(target_ns):
 
 
 def test_mcp_and_sdk_god_mode_surface(tmp_path: Path):
-    assert cortheon.__version__ == "2.9.0"
+    assert cortheon.__version__ == "2.10.0"
     for sym in (
         "run_perf_forge",
         "run_prune_forge",
