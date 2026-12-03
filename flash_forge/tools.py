@@ -185,15 +185,22 @@ class AgentToolbelt:
             return ToolResult(False, f"read_file error: {exc}")
 
     def _check_c_syntax(self, target: Path, candidate_content: str) -> Optional[str]:
-        """Fast compiler syntax check for C/C++ sources before saving."""
+        """Fast compiler ``-fsyntax-only`` check for C/C++ sources before saving.
+
+        Returns an error string when no suitable compiler is available: silently
+        claiming "syntax OK" for unchecked C/C++ is worse than refusing the write.
+        """
         import tempfile
-        is_cpp = target.suffix.lower() in {".cpp", ".cc", ".cxx", ".hpp"}
+        is_cpp = target.suffix.lower() in {".cpp", ".cc", ".cxx", ".hpp", ".mm"}
         is_mpi = bool(re.search(r"#\s*include\s*[<\"]mpi\.h[>\"]", candidate_content, re.I))
         is_openmp = bool(re.search(r"#\s*pragma\s+omp\b|#\s*include\s*[<\"]omp\.h[>\"]", candidate_content, re.I))
         choices = ("mpicxx",) if is_mpi and is_cpp else (("mpicc",) if is_mpi else (("clang++", "g++") if is_cpp else ("clang", "gcc")))
         compiler = next((shutil.which(name) for name in choices if shutil.which(name)), None)
         if not compiler:
-            return None
+            return (
+                f"no C/C++ compiler found on PATH (looked for {', '.join(choices)}); "
+                "refusing to write unverified C/C++ and claim syntax OK"
+            )
         lang = "c++" if is_cpp else "c"
         args = [compiler, "-x", lang, "-fsyntax-only", "-O2", "-Wall", "-Wextra", "-I", str(target.parent), "-I", str(self.root)]
         if is_openmp:
@@ -223,7 +230,7 @@ class AgentToolbelt:
                 return err[:1400]
             return None
         except FileNotFoundError:
-            return None
+            return f"compiler {compiler} disappeared before the syntax check ran"
         finally:
             tmp_path.unlink(missing_ok=True)
 

@@ -435,7 +435,7 @@ def main(argv: Optional[list[str]] = None) -> None:
 
         async def _run_spec() -> None:
             _, on_event = make_progress_callback(quiet=args.quiet or args.as_json)
-            skills = SkillPack.load()
+            skills = SkillPack()
             mem = EpisodicMemory(enabled=False)
             async with (
                 TensorFoldClient(base_url=args.drafter_url, api_key=args.drafter_api_key, model=args.drafter_model) as drafter,

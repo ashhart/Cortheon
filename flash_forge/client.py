@@ -458,7 +458,7 @@ class TensorFoldClient:
         cached_tok = int(prompt_details.get("cached_tokens") or 0)
         reason_tok = int(comp_details.get("reasoning_tokens") or 0)
         content = msg.get("content") or ""
-        reasoning = msg.get("reasoning_content") or ""
+        reasoning = msg.get("reasoning") or msg.get("reasoning_content") or ""
         finish_reason = str(choice.get("finish_reason") or "stop")
         return content, reasoning, finish_reason, prompt_tok, comp_tok, cached_tok, reason_tok
 
