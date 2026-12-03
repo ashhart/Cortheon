@@ -40,11 +40,11 @@ from .skill_loader import SkillPack
 
 DEFAULT_UPSTREAM_URL = "http://127.0.0.1:8080/v1"
 SERVER_NAME = "cortheon"
-SERVER_VERSION = "2.6.1"
+SERVER_VERSION = "2.7.0"
 DEFAULT_PROTOCOL_VERSION = "2024-11-05"
 SUPPORTED_PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 
-_VALID_VERIFY_MODES = frozenset({"auto", "code", "reason", "think", "fast"})
+_VALID_VERIFY_MODES = frozenset({"auto", "code", "reason", "think", "fast", "lean"})
 
 # JSON-RPC 2.0 standard error codes
 ERR_PARSE = -32700
@@ -80,8 +80,8 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
                 },
                 "mode": {
                     "type": "string",
-                    "enum": ["auto", "code", "reason", "think", "fast"],
-                    "description": "Optional routing override (defaults to automatic classification).",
+                    "enum": ["auto", "code", "reason", "think", "fast", "lean"],
+                    "description": "Optional routing override (defaults to automatic classification; 'lean' runs OS-sandboxed Lean 4 kernel checking).",
                 },
                 "streams": {
                     "type": "integer",

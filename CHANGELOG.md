@@ -5,6 +5,24 @@ All notable changes to Cortheon are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.7.0] - 2026-12-03
+
+### Added
+- **`RepoForge v2` — OS-Sandboxed Streaming Multi-File Repo Racing & TIR Self-Repair (`flash_forge/dev_agent.py`, `flash_forge/repo_index.py`, `tests/test_repo_forge_v2.py`):**
+  - Upgrades multi-file repository patching (`cortheon dev`, `run_repo_forge` / `RepoForgeResult`) with OS-sandboxed ephemeral `git worktree` verification (`macos-seatbelt` / `linux-bwrap`), polyglot source slicing (`.py`, `.c`/`.h`/`.cpp`/`.hpp`, `.f90`, `.rs`, `.go`, `.ts`/`.js`), streaming `asyncio.wait(FIRST_COMPLETED)` Wave-1 racing with early-abort once `>=2` warning-clean green worktrees pass, budgeted inline Wave-1 & Wave-2 compiler/test TIR self-repair, non-regressive clean-diff hygiene ranking (`check_python_hygiene` + compiler warnings), universal `on_event` streaming, `enable_thinking` toggle for generic `mlx-lm`/OpenAI backends, and structured `repair_trajectories` logging.
+  - Hardens `flash_forge/repo_index.py` with relative-indentation-preserving unique `<<<SEARCH>>>` matching, whitespace-tolerant delimiters, and safe markdown-header fenced-block fallback (with path-traversal refusal).
+  - **Live 6-Task Multi-File Polyglot Receipt (`results/repoforge_v2_multifile_qwen36_35b.json`):** Across 4 Python + 2 C++20 `-Wall -Wextra -Werror` multi-file git repos (graded by hidden test suites, `6/6` planted controls verified) on `Qwen3.6-35B-A3B-MLX-4bit` (`enable_thinking=False`), `RepoForge v2` tripled single-shot pass rate from **`1/6 (16.7%)` → `3/6 (50.0%)` (`+33.3 pts`, zero regressions `+2/−0`, directional `p = 0.5000`)**, with `3/3` warning-clean winners, `4` early-aborted slots, and `6` TIR repairs. *(Honest small-model boundary: on 4-bit 7B `Qwen2.5-7B-Instruct-4bit`, both Vanilla and RepoForge v2 scored `0/6` on 5–6-file hidden suites.)*
+- **Sandboxed Lean 4 Formal Proof Verifier (`flash_forge/lean_verify.py`, `mode="lean"`, `tests/test_lean_verify.py`):**
+  - Adds deterministic Lean 4 prompt routing (`flash_forge/router.py`), OS-sandboxed `lean` / `lake env lean` kernel verification (`flash_forge/engine.py`, `cortheon solve --mode lean`, MCP `cortheon_verify(mode="lean")`, `cortheon doctor` optional `lean4` probe), comment-aware zero-cheat auditing (rejecting `sorry`, `admit`, `axiom`, `unsafe`, `implemented_by`, `@[extern`), verbatim theorem/lemma signature locking, parallel tactic racing with early-abort on the first clean kernel-checked proof, and compiler-feedback TIR tactic repair emitting `repair_trajectories`.
+- **200-Task Zero-Leakage Pure Self-Play `Cortheon Evolve v2` Dual-Regime Win (`results/official_math_evolve2_scale200_qwen25_7b.json`):**
+  - Scaled oracle-free pure self-play on official `EleutherAI/hendrycks_math` Level 3–5 (`counting_and_probability` + `number_theory`, `200` disjoint train / `50` locked test, `0` ID/text overlap, `0` teacher model, `0` oracle labels during harvest): harvested `148/200 (74.0%)` mechanically verified `>=2`-PAL tasks + `16` verified multi-turn TIR repairs (`188` train / `16` valid rows, `dropped_leakage=0`).
+  - **Causal Over-Training vs. Early-Stopping Ablation & Dual-Regime Gate (`Qwen2.5-7B-Instruct-4bit`):**
+    - *Gen-1a (`118` iters, over-trained past `iter=25` `val_loss` min `0.084 → 0.104`, TIES `sha256: 6a3bbe05`, `168/735` tensors fused):* `pal_b1` dipped `27/50 → 25/50` (`+4/−6`), `reasonforge_w1` held `33/50 → 33/50` (`+3/−3`) → automatically **`REJECTED`** by `cortheon evolve` (`composite = −43.0`).
+    - *Gen-1b (`25` iters, val-loss early-stopped `0.245 → 0.084 / 0.086`, TIES `sha256: 76581a52`, `168/735` tensors fused):* lifted **BOTH** `pal_b1` (`27/50 → 29/50`, `54.0% → 58.0%`, `+4/−2`) **AND** `reasonforge_w1` (`33/50 → 35/50`, `66.0% → 70.0%`, `+3/−1`, `27%` faster `558.1s → 408.0s`) → **`ACCEPTED`** by `cortheon evolve`'s dual-regime gate!
+    - **Full End-to-End Stack (`Gen-0 pal_b1` → `Gen-1b reasonforge_w1`):** **`27/50 (54.0%) → 35/50 (70.0%)` (`+16.0 pts`, paired `+10 / −2`, exact McNemar `p = 0.0386*`)**; pooled runtime consensus lift across all 3 checkpoints (`n=150`): **`81/150 (54.0%) → 101/150 (67.3%)` (`+26 / −6`, `p = 0.000535***`)**.
+  - Added `arms[arm]["results"]` schema support to `load_outcomes_from_eval_json` (`flash_forge/evolve.py`).
+- **PyPI Packaging Metadata & OIDC Publishing Checklist (`pyproject.toml`, `PUBLISH_PYPI.md`):** Added complete PyPI classifiers, keywords, license, author, and project URLs verified cleanly via `pyproject-build` + `twine check`, alongside a 30-second PyPI OIDC Trusted Publisher activation guide.
+
 ## [2.6.1] - 2026-12-03
 
 ### Fixed

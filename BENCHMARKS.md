@@ -55,6 +55,20 @@ End-to-end weight-evolution proof on Apple Silicon Metal GPU ([`results/official
 
 - **Honest interpretation:** Training strictly on `38` execution-verified Python scripts from a disjoint benchmark transferred zero-shot into pure prose AIME reasoning (`0/30 → 3/30`, `+3/−0` on `AIME25_06`, `17`, `19`; directional at `n=30`, `p=0.2500`), while `pal_b1` showed no net lift (`+1/−1`) and was automatically blocked by Cortheon Evolve's non-regression gate—proving both sides of the closed loop live.
 
+### 1d. Live 200-Task Zero-Leakage Pure Self-Play `Cortheon Evolve v2` Dual-Regime Win (`Qwen2.5-7B-Instruct-4bit`, Official `EleutherAI/hendrycks_math` Level 3–5)
+
+Scaled `Cortheon Evolve v2` to **200 strictly disjoint official `train` problems** (`100` `counting_and_probability` + `100` `number_theory`, Level 3–5) evaluated on **50 locked official `test` problems** (`0` ID overlap, `0` text overlap, `dropped_leakage=0`, **zero teacher model**, **zero oracle labels during harvest** — [`results/official_math_evolve2_scale200_qwen25_7b.json`](results/official_math_evolve2_scale200_qwen25_7b.json)). Oracle-free `ReasonForge` harvested `148/200 (74.0%)` mechanically verified `>=2`-PAL tasks (`26` high-leverage `2×` slot-0 rescues + `122` `1×` fast distills) plus `16` verified multi-turn TIR repair trajectories (`188` train / `16` valid rows), trained dual-seed `mlx-lm 0.32.2` LoRA (`seed=42, 1337`, `--mask-prompt`, `8` layers, `5.77M` params), TIES-merged (`112` tensors, `trim_density=0.7`), and direct-fused (`168/735` tensors changed):
+
+| Checkpoint & Training Regime | `pal_b1` *(Single-Shot)* `[95% CI]` | `reasonforge_w1` *(Verified Stack)* `[95% CI]` | Total Eval Wall | Paired vs Gen-0 (`single` / `verified`) | `cortheon evolve` Dual-Regime Gate |
+|---|---:|---:|---:|---|---|
+| **Gen-0 Base** (`Qwen2.5-7B-Instruct-4bit`) | `27/50 (54.0%)` `[40.4, 67.0]` | `33/50 (66.0%)` `[52.2, 77.6]` | `558.1s` | Baseline (`rf` lift `+8/−2`, `p=0.109`) | Baseline |
+| **Gen-1a Over-Trained** (`118` iters, `val 0.084→0.104`, `sha256: 6a3bbe05`) | `25/50 (50.0%)` `[36.6, 63.4]` | `33/50 (66.0%)` `[52.2, 77.6]` | `413.1s` | `+4/−6` (`p=0.754`) / `+3/−3` (`p=1.00`) | **`REJECTED`** (`composite = −43.0`) |
+| **Gen-1b Val Early-Stopped** (`25` iters, `val 0.245→0.084/0.086`, `sha256: 76581a52`) | **`29/50 (58.0%)`** `[44.2, 70.6]` | **`35/50 (70.0%)`** `[56.3, 80.9]` | **`408.0s`** *(`1.37×` faster!)* | **`+4/−2`** (`p=0.688`) / **`+3/−1`** (`p=0.625`) | **`ACCEPTED`** (both regimes `+4.0 pts`) |
+
+- **Statistically Significant Full-Stack Lift (`Gen-0 pal_b1` → `Gen-1b reasonforge_w1`):** Combining weight evolution (`+4.0 pts`) + runtime verification (`+12.0 pts` stacked cleanly on Gen-1b) lifted accuracy from **`27/50 (54.0%)` → `35/50 (70.0%)` (`+16.0 pts`, paired `+10 / −2`, exact McNemar `p = 0.0386*`)** while cutting wall time `27%` (`558.1s → 408.0s`).
+- **Pooled Runtime Consensus Lift (`n=150` across Gen-0 + Gen-1a + Gen-1b):** `81/150 (54.0%) → 101/150 (67.3%)` (**`+26 / −6`, exact McNemar `p = 0.000535***`**).
+- **Honest Scientific Caveat:** Individual weight-only deltas on `n=50` (`+4/−2`, `p=0.688` single-shot; `+3/−1`, `p=0.625` verified) are directional rather than individually `p < 0.05` significant, while the combined weight + runtime stack reaches `p = 0.0386*`; stopping strictly at the `valid.jsonl` loss minimum (`iter=25`) proved decisive vs. over-training past it (`iter=118`, caught & rolled back by the gate).
+
 ---
 
 ## 2. Compute-Matched `CodeForge v7` & `v8` Ablation on Official `LiveCodeBench v6 Hard` (32/32 Paired ABC Hard, `GLM-5.3-Flash-TFQ3`)
@@ -153,7 +167,10 @@ Whenever Cortheon's Wave-1 executable Python/SymPy/Z3 scripts reached consensus 
   - `PG3` 100k+ LOC Read-Only Zig/Metal Codebase Audit: Vanilla `FAIL (0 valid cites)` → **Cortheon `PASS (33 disk-verified cites, 0 hallucinations)`**.
   - `PG4` ARM64 NEON 4-Bit Affine GEMV Kernel (`clang -O3` exactness + benchmark): Vanilla `FAIL (never compiled)` → **Cortheon `PASS — 8.52× verified speedup (2.188ms → 0.257ms), max_err = 6.1e-5`**.
 - **Frontier-Killer 16 (`bench/run_ab.py`, 3-Arm Ablation on `Qwen3.8-Flash-Next-TFQ3`):** Vanilla default `6/16 (37.5%)` · Vanilla `tb=1500` `7/16 (43.8%)` → **Cortheon `16/16 (100.0%)`**.
-- **Multi-File `DevForge` (`bench/repo_bench.py`, 6-file `ledgerflow` repo):** `2/2` (`R1` 4 interlocking bugs + `R2` 5-file atomic batch settlement feature).
+- **Multi-File `RepoForge v2` Polyglot Suite (4 Python + 2 C++20 `-Wall -Wextra -Werror` git repos, hidden graders, `6/6` planted controls verified — [`results/repoforge_v2_multifile_qwen36_35b.json`](results/repoforge_v2_multifile_qwen36_35b.json)):**
+  - On `Qwen3.6-35B-A3B-MLX-4bit` (`enable_thinking=False`, OS-sandboxed `macos-seatbelt`, `streams=3`): Vanilla single-shot **`1/6 (16.7%)`** `[3.0, 56.4]` → **`RepoForge v2` `3/6 (50.0%)`** `[18.8, 81.2]` (**`+33.3 pts`, zero regressions `+2/−0`**, directional `p = 0.5000`), flipping `R3_quota_limiter` (`29.9s`, `clean=True`, `aborted=1`) and `R4_dag_scheduler` (`39.4s`, `clean=True`, `aborted=1`, rescuing Vanilla's `SyntaxError`) while preserving `R5_cpp20_ringbuf` (`clean=True`, rescued via Wave-2 TIR under `-Wall -Wextra -Werror`, `3/3` clean winners, `4` early-aborted slots, `6` TIR repairs).
+  - *Honest small-model boundary:* On 4-bit 7B (`Qwen2.5-7B-Instruct-4bit`), both Vanilla and `RepoForge v2` scored `0/6` on these 5–6-file hidden suites (multi-file edit capacity floor, though `RepoForge v2` cleanly patched & passed smoke on `R2`'s 3 files where Vanilla hit a `SyntaxError`).
+- **Multi-File `DevForge` (`bench/repo_bench.py`, 6-file `ledgerflow` repo, `Qwen3.8-Flash-Next-TFQ3`):** `2/2` (`R1` 4 interlocking bugs + `R2` 5-file atomic batch settlement feature).
 - **Live Showdown (`cortheon showdown` on `DeepSeek-V4.1-Flash-1017`):** Vanilla `1/3` → **Cortheon `3/3 (100%)`**.
 - **Wave-1 Early-Abort & Low-Effort PAL Latency Optimization (`GLM-5.3-Flash-TFQ3`):** On a 25-digit exact rational 7-server asymmetric Markov cover-time problem (`2630600114653531854763423 / 183488738276457059168800`), switching PAL slots to `reasoning_effort="low"` (`tb=500`), raising the exact-math sandbox timeout to `20s`, enabling atomic early-abort on `2/4` PAL consensus, and serving `--parallel 8` cut wall time **`7.5×`** (**`271s → 36s`**, `wave1_consensus (2 PAL)`, `queued=0.000s`, cancelling the 4th stream automatically).
 

@@ -12,6 +12,7 @@ from typing import Any, Optional
 from .client import CallSpec, TensorFoldClient
 from .code_forge import CodeCandidate, CodeForgeTrace, solve_code
 from .flywheel import record_live_trace
+from .lean_verify import LeanVerifyTrace, solve_lean
 from .memory import EpisodicMemory
 from .reason_forge import ReasonForgeTrace, _answers_equivalent, solve_reasoning
 from .router import TaskMode, classify_task
@@ -412,6 +413,26 @@ class FlashForge:
                 lesson_learned=lesson,
                 verified=trace.verified,
                 flywheel_recorded=flywheel_recorded,
+            )
+
+        if mode == "lean":
+            ltrace: LeanVerifyTrace = await solve_lean(
+                client=self.client,
+                problem=prompt,
+                num_streams=self.config.num_streams,
+                timeout_s=max(20.0, float(self.config.sandbox_timeout_s) * 2.5),
+                on_event=on_event,
+            )
+            wall_s = time.perf_counter() - t0
+            formatted = f"```lean\n{ltrace.winner_code}\n```" if ltrace.winner_code else ""
+            return ForgeResult(
+                mode="lean",
+                answer=formatted,
+                code=ltrace.winner_code,
+                raw_trace=ltrace,
+                wall_s=wall_s,
+                token_stats=self.client.stats_dict(),
+                verified=bool(ltrace.verified),
             )
 
         if mode == "think":

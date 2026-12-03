@@ -1,10 +1,10 @@
 """Cortheon — Unified Consensus & Verification Runtime for Frozen Local Models."""
 
-__version__ = "2.6.1"
+__version__ = "2.7.0"
 
 from flash_forge.client import CompletionResult, ModelCapabilities, TensorFoldClient
 from flash_forge.code_forge import CodeCandidate, CodeForgeTrace, check_python_hygiene, detect_target_language
-from flash_forge.dev_agent import DevForgeResult, run_dev_forge
+from flash_forge.dev_agent import DevForgeResult, RepoForgeResult, run_dev_forge, run_repo_forge
 from flash_forge.engine import FlashForge as Cortheon
 from flash_forge.engine import ForgeConfig as CortheonConfig
 from flash_forge.engine import ForgeResult as CortheonResult
@@ -30,6 +30,15 @@ from flash_forge.evolve import (
 )
 from flash_forge.guard import GuardReport, ProvenBug, format_guard_sarif, install_git_hook, run_guard
 from flash_forge.integrations import install_commands, install_mcp
+from flash_forge.lean_verify import (
+    LeanCandidate,
+    LeanCheckResult,
+    LeanVerifyTrace,
+    check_lean_cheat_tokens,
+    is_lean_prompt,
+    solve_lean,
+    verify_lean_proof,
+)
 from flash_forge.reason_forge import ReasonForgeTrace
 from flash_forge.replica_agent import ReplicaAgent, ReplicaConfig, ReplicaResult
 from flash_forge.showdown import run_showdown
@@ -89,7 +98,16 @@ __all__ = [
     "install_commands",
     "install_mcp",
     "DevForgeResult",
+    "RepoForgeResult",
     "run_dev_forge",
+    "run_repo_forge",
+    "LeanCandidate",
+    "LeanCheckResult",
+    "LeanVerifyTrace",
+    "check_lean_cheat_tokens",
+    "is_lean_prompt",
+    "solve_lean",
+    "verify_lean_proof",
     "ReplicaAgent",
     "ReplicaConfig",
     "ReplicaResult",

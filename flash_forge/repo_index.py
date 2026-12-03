@@ -123,12 +123,19 @@ class PatchOp:
 
 
 _FILE_WRITE_RE = re.compile(
-    r"<<<FILE:\s*([^\n>]+?)\s*>>>\s*\n(.*?)<<<END_FILE>>>",
+    r"<<<FILE:\s*([^\n>]+?)\s*>>>[ \t]*\n(.*?)<<<END_FILE>>>",
     re.DOTALL,
 )
 
 _EDIT_BLOCK_RE = re.compile(
-    r"<<<EDIT:\s*([^\n>]+?)\s*>>>\s*\n<<<SEARCH>>>\n(.*?)\n<<<REPLACE>>>\n(.*?)\n<<<END_EDIT>>>",
+    r"<<<EDIT:\s*([^\n>]+?)\s*>>>[ \t]*\n<<<SEARCH>>>[ \t]*\n(.*?)\n<<<REPLACE>>>[ \t]*\n(.*?)\n<<<END_EDIT>>>",
+    re.DOTALL,
+)
+
+# Safe fallback when a local model emits markdown file headers followed by fenced code blocks
+# (e.g. `### src/foo.cpp\n```cpp\n...\n```` or `**ledger/models.py**\n```python\n...\n````).
+_FENCED_FILE_FALLBACK_RE = re.compile(
+    r"(?:^|\n)[ \t]*(?:#{1,4}[ \t]+|\*\*|File:\s*)?`?([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*\.[A-Za-z0-9]{1,8})`?(?:\*\*)?:?[ \t]*\n```[A-Za-z0-9_+-]*[ \t]*\n(.*?)```",
     re.DOTALL,
 )
 
@@ -164,6 +171,16 @@ def parse_patch_ops(text: str) -> list[PatchOp]:
                 replace=body,
             ),
         ))
+    if not matches:
+        for m in _FENCED_FILE_FALLBACK_RE.finditer(text):
+            rel = m.group(1).strip().strip("`'\"")
+            if rel and ".." not in Path(rel).parts and not rel.startswith("/"):
+                body = m.group(2)
+                if body.strip():
+                    matches.append((
+                        m.start(),
+                        PatchOp(rel_path=rel, kind="write", replace=body),
+                    ))
     matches.sort(key=lambda x: x[0])
     for _, op in matches:
         ops.append(op)
@@ -202,14 +219,40 @@ def apply_patch_ops(root_dir: Path, ops: list[PatchOp]) -> tuple[bool, str, list
                 orig_lines = orig.splitlines()
                 s_lines = [l.rstrip() for l in op.search.splitlines()]
                 matched_idx = None
+                indent_shift = 0
                 for i in range(len(orig_lines) - len(s_lines) + 1):
                     if [l.rstrip() for l in orig_lines[i : i + len(s_lines)]] == s_lines:
                         if matched_idx is not None:
                             return False, f"Ambiguous rstrip SEARCH match in {op.rel_path}", touched
                         matched_idx = i
+                if matched_idx is None and s_lines:
+                    # Safe relative-indentation-preserving unique match (handles dedented SEARCH blocks)
+                    def _dedent_lines(lines: list[str]) -> tuple[list[str], int]:
+                        non_blank = [len(l) - len(l.lstrip(" ")) for l in lines if l.strip()]
+                        min_ind = min(non_blank) if non_blank else 0
+                        return [l[min_ind:] if l.strip() else "" for l in lines], min_ind
+
+                    s_dedented, s_ind = _dedent_lines(s_lines)
+                    for i in range(len(orig_lines) - len(s_lines) + 1):
+                        win = [l.rstrip() for l in orig_lines[i : i + len(s_lines)]]
+                        w_dedented, w_ind = _dedent_lines(win)
+                        if w_dedented == s_dedented:
+                            if matched_idx is not None:
+                                return False, f"Ambiguous dedented SEARCH match in {op.rel_path}", touched
+                            matched_idx = i
+                            indent_shift = w_ind - s_ind
                 if matched_idx is None:
                     return False, f"SEARCH block not found in {op.rel_path}: {op.search[:120]!r}", touched
                 r_lines = op.replace.splitlines()
+                if indent_shift > 0:
+                    pad = " " * indent_shift
+                    r_lines = [(pad + l) if l.strip() else l for l in r_lines]
+                elif indent_shift < 0:
+                    strip_n = -indent_shift
+                    r_lines = [
+                        (l[min(strip_n, len(l) - len(l.lstrip(" "))) :] if l.strip() else l)
+                        for l in r_lines
+                    ]
                 new_lines = orig_lines[:matched_idx] + r_lines + orig_lines[matched_idx + len(s_lines) :]
                 dest.write_text("\n".join(new_lines) + ("\n" if orig.endswith("\n") else ""), encoding="utf-8")
                 if op.rel_path not in touched:

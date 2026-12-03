@@ -517,6 +517,11 @@ def load_outcomes_from_eval_json(path: Path, arm: Optional[str] = None) -> dict[
     """Load `{problem_id: passed_bool}` from any Cortheon eval/ablation result JSON."""
     data = json.loads(path.read_text(encoding="utf-8"))
     results = data.get("results")
+    if results is None and isinstance(data.get("arms"), dict):
+        results = {
+            k: (v["results"] if isinstance(v, dict) and isinstance(v.get("results"), list) else v)
+            for k, v in data["arms"].items()
+        }
     rows: list[dict[str, Any]]
     if isinstance(results, dict):
         if arm is not None:

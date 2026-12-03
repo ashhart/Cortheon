@@ -284,12 +284,15 @@ def check_solver_stack() -> CheckResult:
         if not ok:
             missing_optional.append(mod_name)
 
+    lean_bin = shutil.which("lean")
+    lake_bin = shutil.which("lake")
     details = {
         "python_version": py_ver,
         "python_ok": py_ok,
         "packages": packages,
         "missing_required": missing_required,
         "missing_optional": missing_optional,
+        "lean4": {"installed": bool(lean_bin), "lean": lean_bin, "lake": lake_bin},
     }
 
     parts: list[str] = [f"Python {py_ver}"]
@@ -299,6 +302,7 @@ def check_solver_stack() -> CheckResult:
     for mod_name, _ in _OPTIONAL_SOLVERS:
         info = packages[mod_name]
         parts.append(f"{mod_name} {info['version']}" if info["installed"] else f"{mod_name} optional/absent")
+    parts.append("lean4 ready" if lean_bin else "lean4 optional/absent")
 
     if not py_ok or missing_required:
         hints: list[str] = []

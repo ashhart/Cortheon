@@ -6,8 +6,9 @@ import re
 from typing import Literal
 
 from .client import TensorFoldClient
+from .lean_verify import is_lean_prompt
 
-TaskMode = Literal["fast", "code", "reason", "think"]
+TaskMode = Literal["fast", "code", "reason", "think", "lean"]
 
 _GREETING_ONLY_RE = re.compile(
     r"^\s*(?:hi|hello|hey|yo|thanks|thank you|ping|say hello|good morning|good evening)[!.,?\s]*$",
@@ -25,10 +26,12 @@ def _head_tail_excerpt(text: str, max_chars: int = 3200) -> str:
 
 
 async def classify_task(client: TensorFoldClient, prompt: str) -> TaskMode:
-    """Classify a user prompt into 'fast', 'code', 'reason', or 'think' in ~100ms."""
+    """Classify a user prompt into 'fast', 'code', 'reason', 'think', or 'lean' in ~100ms."""
     text = prompt.strip()
     if not text or _GREETING_ONLY_RE.fullmatch(text):
         return "fast"
+    if is_lean_prompt(text):
+        return "lean"
 
     excerpt = _head_tail_excerpt(text, max_chars=3200)
     router_prompt = (

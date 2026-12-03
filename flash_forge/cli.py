@@ -40,6 +40,7 @@ from .guard import (
     uninstall_git_hook,
 )
 from .integrations import ALL_HARNESSES, MCP_HARNESSES, install_commands, install_mcp
+from .lean_verify import LeanVerifyTrace
 from .mcp_server import run_stdio_server
 from .memory import EpisodicMemory
 from .progress import make_progress_callback
@@ -50,7 +51,7 @@ from .skill_loader import SkillPack
 from .spec_verify import solve_spec_verify
 from .think_forge import ThinkForgeTrace
 
-_VERSION = "2.6.1"
+_VERSION = "2.7.0"
 
 _STREAMS_HELP = (
     "Parallel verification streams (2, 4, or 8): "
@@ -78,7 +79,7 @@ def main(argv: Optional[list[str]] = None) -> None:
     p_solve.add_argument("--url", default="http://127.0.0.1:8080/v1")
     p_solve.add_argument("--model", default=None, help="Optional model ID override when backend serves multiple models")
     p_solve.add_argument("--referee-url", default=None, help="Optional second model URL for Cross-Model Referee/Critic")
-    p_solve.add_argument("--mode", choices=["auto", "code", "reason", "think", "fast"], default="auto")
+    p_solve.add_argument("--mode", choices=["auto", "code", "reason", "think", "fast", "lean"], default="auto")
     p_solve.add_argument("--streams", type=int, default=4, help=_STREAMS_HELP)
     p_solve.add_argument("--deep", action="store_true")
     p_solve.add_argument("--no-memory", action="store_true")
@@ -116,12 +117,13 @@ def main(argv: Optional[list[str]] = None) -> None:
     p_repo.add_argument("--apply", action="store_true", help="Write winning verified patch back to the repo")
     p_repo.add_argument("task")
 
-    p_dev = sub.add_parser("dev", help="Autonomous multi-file DevForge agent with ephemeral git worktree racing")
+    p_dev = sub.add_parser("dev", help="Autonomous multi-file RepoForge v2 agent with OS-sandboxed ephemeral git worktree racing")
     p_dev.add_argument("--repo", required=True)
     p_dev.add_argument("--verify", required=True)
     p_dev.add_argument("--url", default="http://127.0.0.1:8080/v1")
     p_dev.add_argument("--streams", type=int, default=4, help=_STREAMS_HELP)
     p_dev.add_argument("--apply", action="store_true", help="Apply winning verified multi-file patch to repo")
+    p_dev.add_argument("-q", "--quiet", action="store_true", help="Suppress live per-slot progress lines on stderr")
     p_dev.add_argument("task")
 
     p_agent = sub.add_parser("agent", help="Run full autonomous ReplicaAgent (BrainState + tools + B=3 forks + Referee Gate)")
@@ -591,6 +593,13 @@ def main(argv: Optional[list[str]] = None) -> None:
                         f"redteam_kills={len(res.raw_trace.redteam_valid_kills)} wave2={res.raw_trace.wave2_triggered}"
                     )
                     print(res.answer)
+                elif isinstance(res.raw_trace, LeanVerifyTrace):
+                    print(
+                        f"[LeanVerify] verified={res.raw_trace.verified} clean={res.raw_trace.winner_clean} "
+                        f"winner={res.raw_trace.winner_name} aborted={res.raw_trace.early_aborted_slots} "
+                        f"repairs={res.raw_trace.repairs_used}"
+                    )
+                    print(res.answer)
                 else:
                     print(res.answer)
                 if res.flywheel_recorded:
@@ -643,6 +652,7 @@ def main(argv: Optional[list[str]] = None) -> None:
 
     if args.cmd == "dev":
         async def _run_dev() -> None:
+            _, on_event = make_progress_callback(quiet=args.quiet)
             async with FlashForge(ForgeConfig(base_url=args.url, num_streams=args.streams)) as ff:
                 res = await run_dev_forge(
                     client=ff.client,
@@ -653,8 +663,14 @@ def main(argv: Optional[list[str]] = None) -> None:
                     verify_cmd=args.verify,
                     num_streams=args.streams,
                     apply_winner=args.apply,
+                    on_event=on_event,
                 )
-                print(f"[DevForge] ok={res.ok} winner={res.winner_name} files={res.touched_files} wave2={res.wave2_triggered} rt_kills={len(res.redteam_kills)} wall={res.wall_s:.1f}s")
+                print(
+                    f"[RepoForge v2] ok={res.ok} clean={res.winner_clean} winner={res.winner_name} "
+                    f"files={res.touched_files} aborted={res.early_aborted_slots} "
+                    f"repairs={res.repairs_used} wave2={res.wave2_triggered} "
+                    f"rt_kills={len(res.redteam_kills)} wall={res.wall_s:.1f}s"
+                )
                 if res.diff_text:
                     print(res.diff_text[:3000])
                 if not res.ok:

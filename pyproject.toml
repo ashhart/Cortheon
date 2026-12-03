@@ -4,10 +4,39 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cortheon"
-version = "2.6.1"
-description = "Execution-verified parallel consensus (ReasonForge v5, CodeForge v9 polyglot compiler-clean TIR), Cortheon Evolve v2 multi-turn repair-trajectory LoRA + verified fuse, Live Web Cockpit, SpecVerify, polyglot HPC diff guard (SARIF + hooks), and MCP server for local models."
+version = "2.7.0"
+description = "Execution-verified parallel consensus runtime for local models: ReasonForge v5, CodeForge v9 polyglot TIR, RepoForge v2 multi-file worktree racing, sandboxed Lean 4 proof verifier, Cortheon Evolve v2, Live Web Cockpit, SpecVerify, polyglot diff guard (SARIF + hooks), and MCP server."
 readme = "README.md"
+license = {text = "MIT"}
+authors = [{name = "Cortheon contributors"}]
 requires-python = ">=3.11"
+keywords = [
+    "llm",
+    "verification",
+    "consensus",
+    "mcp",
+    "code-generation",
+    "formal-verification",
+    "lean4",
+    "sandbox",
+    "lora",
+    "local-llm",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Software Development :: Testing",
+]
 dependencies = [
     "httpx>=0.27",
     "sympy>=1.13",
@@ -16,6 +45,12 @@ dependencies = [
     "fastapi>=0.115",
     "uvicorn>=0.30",
 ]
+
+[project.urls]
+Homepage = "https://github.com/ashhart/Cortheon"
+Repository = "https://github.com/ashhart/Cortheon"
+Issues = "https://github.com/ashhart/Cortheon/issues"
+Changelog = "https://github.com/ashhart/Cortheon/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 # The CLI, solvers, and stdio MCP server import FastAPI/uvicorn lazily so minimal

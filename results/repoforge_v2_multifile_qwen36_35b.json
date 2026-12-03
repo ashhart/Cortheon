@@ -1,0 +1,211 @@
+{
+  "benchmark": "RepoForge v2 Multi-File Polyglot Suite (4 Python + 2 C++20 -Wall -Wextra -Werror, Hidden Graders)",
+  "model": "Qwen3.6-35B-A3B-MLX-4bit",
+  "hardware": "Apple Silicon Metal GPU (mlx-lm 0.32.2)",
+  "methodology": {
+    "os_sandbox": "macos-seatbelt",
+    "streams": 3,
+    "enable_thinking": false,
+    "hidden_graders": true,
+    "planted_controls_verified": "6/6 (unpatched repos pass smoke, fail hidden suites)",
+    "small_model_floor_note": "On 4-bit 7B (Qwen2.5-7B-Instruct-4bit), both Vanilla and RepoForge v2 scored 0/6 on 5-6-file hidden suites (though RepoForge v2 cleanly applied & passed smoke on R2's 3 files where Vanilla hit a SyntaxError)."
+  },
+  "n": 6,
+  "arms": {
+    "vanilla_single_shot": {
+      "passed": 1,
+      "total": 6,
+      "results": [
+        {
+          "id": "R1_ledgerflow_bugs",
+          "passed": false,
+          "language": "python",
+          "wall_s": 180.01,
+          "detail": "PATCH_ERR: No <<<EDIT>>> or <<<FILE>>> patch blocks found in output"
+        },
+        {
+          "id": "R2_ledgerflow_batch",
+          "passed": false,
+          "language": "python",
+          "wall_s": 29.34,
+          "detail": "2 failed, 1 passed in 0.02s"
+        },
+        {
+          "id": "R3_quota_limiter",
+          "passed": false,
+          "language": "python",
+          "wall_s": 11.22,
+          "detail": "1 failed, 2 passed in 0.01s"
+        },
+        {
+          "id": "R4_dag_scheduler",
+          "passed": false,
+          "language": "python",
+          "wall_s": 15.12,
+          "detail": "PATCH_ERR: SyntaxError in patched sched/graph.py line 1: invalid syntax"
+        },
+        {
+          "id": "R5_cpp20_ringbuf",
+          "passed": true,
+          "language": "cpp",
+          "wall_s": 8.61,
+          "detail": "HIDDEN R5 OK"
+        },
+        {
+          "id": "R6_cpp20_kvwal",
+          "passed": false,
+          "language": "cpp",
+          "wall_s": 10.35,
+          "detail": "COMPILE_FAIL: src/wal.cpp:35:53: error: '&&' within '||' [-Werror,-Wlogical-op-parentheses]\n   35 |         if (payload.size() < 2 || payload[0] != 'P' && payload[0] != 'D') break;\n      |            "
+        }
+      ]
+    },
+    "repoforge_v2": {
+      "passed": 3,
+      "total": 6,
+      "results": [
+        {
+          "id": "R1_ledgerflow_bugs",
+          "passed": false,
+          "language": "python",
+          "wall_s": 109.61,
+          "detail": "3 failed, 2 passed in 0.02s",
+          "winner": "first_principles",
+          "winner_clean": true,
+          "early_aborted_slots": 1,
+          "repairs_used": 0,
+          "wave2_triggered": false,
+          "redteam_kills": 0,
+          "touched_files": [
+            "ledgerflow/models.py",
+            "ledgerflow/accounts.py",
+            "ledgerflow/escrow.py",
+            "ledgerflow/ledger.py",
+            "ledgerflow/reports.py"
+          ],
+          "repair_trajectories_count": 0,
+          "calls": 5
+        },
+        {
+          "id": "R2_ledgerflow_batch",
+          "passed": false,
+          "language": "python",
+          "wall_s": 157.86,
+          "detail": "1 failed, 2 passed in 0.02s",
+          "winner": "edge_skeptic",
+          "winner_clean": true,
+          "early_aborted_slots": 1,
+          "repairs_used": 1,
+          "wave2_triggered": false,
+          "redteam_kills": 0,
+          "touched_files": [
+            "ledgerflow/models.py",
+            "ledgerflow/accounts.py",
+            "ledgerflow/escrow.py",
+            "ledgerflow/ledger.py",
+            "ledgerflow/reports.py"
+          ],
+          "repair_trajectories_count": 0,
+          "calls": 6
+        },
+        {
+          "id": "R3_quota_limiter",
+          "passed": true,
+          "language": "python",
+          "wall_s": 29.85,
+          "detail": "3 passed in 0.01s",
+          "winner": "first_principles",
+          "winner_clean": true,
+          "early_aborted_slots": 1,
+          "repairs_used": 0,
+          "wave2_triggered": false,
+          "redteam_kills": 0,
+          "touched_files": [
+            "limiter/models.py",
+            "limiter/bucket.py",
+            "limiter/router.py"
+          ],
+          "repair_trajectories_count": 0,
+          "calls": 5
+        },
+        {
+          "id": "R4_dag_scheduler",
+          "passed": true,
+          "language": "python",
+          "wall_s": 39.42,
+          "detail": "3 passed in 0.06s",
+          "winner": "first_principles",
+          "winner_clean": true,
+          "early_aborted_slots": 1,
+          "repairs_used": 0,
+          "wave2_triggered": false,
+          "redteam_kills": 0,
+          "touched_files": [
+            "sched/graph.py",
+            "sched/runner.py",
+            "sched/summary.py"
+          ],
+          "repair_trajectories_count": 0,
+          "calls": 5
+        },
+        {
+          "id": "R5_cpp20_ringbuf",
+          "passed": true,
+          "language": "cpp",
+          "wall_s": 82.97,
+          "detail": "HIDDEN R5 OK",
+          "winner": "w2_reset_rewrite",
+          "winner_clean": true,
+          "early_aborted_slots": 0,
+          "repairs_used": 2,
+          "wave2_triggered": true,
+          "redteam_kills": 0,
+          "touched_files": [
+            "include/ringbuf.hpp",
+            "src/ringbuf.cpp",
+            "src/stats.cpp"
+          ],
+          "repair_trajectories_count": 0,
+          "calls": 9
+        },
+        {
+          "id": "R6_cpp20_kvwal",
+          "passed": false,
+          "language": "cpp",
+          "wall_s": 202.02,
+          "detail": "verify_fail: [w2_reset_rewrite] VERIFY FAILED:\n   | ^\nsrc/wal.cpp:2:10: fatal error: 'wal.h' file not found\n    2 | #include \"wal.h\"\n      |          ^~~",
+          "winner": "none",
+          "winner_clean": false,
+          "early_aborted_slots": 0,
+          "repairs_used": 3,
+          "wave2_triggered": true,
+          "redteam_kills": 0,
+          "touched_files": [],
+          "repair_trajectories_count": 0,
+          "calls": 10
+        }
+      ]
+    }
+  },
+  "summary": {
+    "vanilla_passed": 1,
+    "repoforge_v2_passed": 3,
+    "n01_fixed": 2,
+    "n10_broken": 0,
+    "total_early_aborted_slots": 4,
+    "total_repairs_used": 6,
+    "clean_winners": 3,
+    "vanilla_pct": 16.67,
+    "vanilla_ci_95": [
+      3.01,
+      56.35
+    ],
+    "repoforge_v2_pct": 50.0,
+    "repoforge_v2_ci_95": [
+      18.76,
+      81.24
+    ],
+    "delta_pct": 33.33,
+    "mcnemar_exact_p": 0.5
+  }
+}
