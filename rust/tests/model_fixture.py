@@ -32,9 +32,13 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
+class _FixtureServer(ThreadingHTTPServer):
+    request_queue_size = 64
+
+
 @contextmanager
 def model_fixture(model):
-    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+    with _FixtureServer(("127.0.0.1", 0), Handler) as server:
         server.model = model
         server.requests = []
         thread = Thread(target=server.serve_forever, daemon=True)

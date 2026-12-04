@@ -178,6 +178,7 @@ pub struct Stats {
     pub completion_tokens: AtomicI64,
     pub reasoning_tokens: AtomicI64,
     pub cached_tokens: AtomicI64,
+    pub cancelled_calls: AtomicI64,
 }
 
 impl Stats {
@@ -188,6 +189,7 @@ impl Stats {
             &self.completion_tokens,
             &self.reasoning_tokens,
             &self.cached_tokens,
+            &self.cancelled_calls,
         ] {
             a.store(0, Ordering::SeqCst);
         }
@@ -199,6 +201,7 @@ impl Stats {
             "completion_tokens": self.completion_tokens.load(Ordering::SeqCst),
             "reasoning_tokens": self.reasoning_tokens.load(Ordering::SeqCst),
             "cached_tokens": self.cached_tokens.load(Ordering::SeqCst),
+            "cancelled_calls": self.cancelled_calls.load(Ordering::SeqCst),
         })
     }
 }
@@ -585,7 +588,7 @@ impl Endpoint {
     async fn post_with_fallback(
         &self,
         original: Value,
-        guard: &mut CancelGuard,
+        guard: &mut CancelGuard<'_>,
         preserve_thinking: bool,
     ) -> Result<reqwest::Response> {
         let available = OPTIONAL
@@ -820,7 +823,7 @@ impl Endpoint {
             Listener::Ballot(notify) => Some(notify),
             Listener::Content(_) => None,
         };
-        let mut guard = CancelGuard::new(tl.clone(), slot.to_string(), self.stream);
+        let mut guard = CancelGuard::new(tl.clone(), slot.to_string(), self.stream, Some(stats));
         tl.emit("req_start", slot, 0, &self.base_url);
         if self.max_tokens.is_some()
             || !self.sampling.0.is_empty()
@@ -1118,7 +1121,7 @@ impl OutputCapture {
         }
     }
 
-    fn note(&self, guard: &CancelGuard, cancelled: bool) -> String {
+    fn note(&self, guard: &CancelGuard<'_>, cancelled: bool) -> String {
         let logprob_ids: Option<Vec<i64>> = self.tokens.iter().map(|(id, _)| *id).collect();
         let bytes: Option<Vec<&[u8]>> = self
             .tokens
@@ -1146,10 +1149,11 @@ impl OutputCapture {
     }
 }
 
-struct CancelGuard {
+struct CancelGuard<'a> {
     tl: Timeline,
     slot: String,
     stream: bool,
+    stats: Option<&'a Stats>,
     chunks: i64,
     first_delta_s: Option<f64>,
     last_delta_s: Option<f64>,
@@ -1163,12 +1167,13 @@ struct CancelGuard {
     capture: Option<OutputCapture>,
 }
 
-impl CancelGuard {
-    fn new(tl: Timeline, slot: String, stream: bool) -> Self {
+impl<'a> CancelGuard<'a> {
+    fn new(tl: Timeline, slot: String, stream: bool, stats: Option<&'a Stats>) -> Self {
         Self {
             tl,
             slot,
             stream,
+            stats,
             chunks: 0,
             first_delta_s: None,
             last_delta_s: None,
@@ -1263,9 +1268,12 @@ impl CancelGuard {
     }
 }
 
-impl Drop for CancelGuard {
+impl Drop for CancelGuard<'_> {
     fn drop(&mut self) {
         if !self.done {
+            if let Some(stats) = self.stats {
+                stats.cancelled_calls.fetch_add(1, Ordering::SeqCst);
+            }
             let reported = self
                 .server_usage
                 .as_ref()
@@ -1287,7 +1295,7 @@ mod capture_tests {
 
     #[test]
     fn captures_sampled_ids_and_bytes_independently_of_rendered_text() {
-        let mut guard = CancelGuard::new(Timeline::new(), "role".into(), false);
+        let mut guard = CancelGuard::new(Timeline::new(), "role".into(), false, None);
         guard.capture = Some(OutputCapture::new(2, json!({"stream": false})));
         guard.read_response(
             &json!({"choices":[{"message":{"content":"é","reasoning":"a\n "},
