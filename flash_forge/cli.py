@@ -99,6 +99,7 @@ def main(argv: Optional[list[str]] = None) -> None:
 
     p_proxy = sub.add_parser("proxy", help="Start drop-in OpenAI (/v1/chat/completions) + Anthropic (/v1/messages) proxy")
     p_proxy.add_argument("--upstream", default="http://127.0.0.1:8080/v1")
+    p_proxy.add_argument("--model", default=None, help="Optional upstream model ID or advertised alias override")
     p_proxy.add_argument("--referee-url", default=None)
     p_proxy.add_argument("--host", default="127.0.0.1")
     p_proxy.add_argument("--port", type=int, default=18652)
@@ -607,6 +608,7 @@ def main(argv: Optional[list[str]] = None) -> None:
         app = create_app(
             upstream_url=args.upstream,
             referee_url=args.referee_url,
+            upstream_model=args.model,
             num_streams=args.streams,
             auto_rescue=not args.no_auto_rescue,
             record_flywheel=args.record_flywheel,

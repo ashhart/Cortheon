@@ -53,6 +53,9 @@ class ForgeResult:
     lesson_learned: Optional[str] = None
     verified: bool = False
     flywheel_recorded: bool = False
+    cancelled_calls: int = 0
+    usage_complete: bool = True
+    partial_completion_tokens: int = 0
 
 
 SolveResult = ForgeResult
@@ -351,8 +354,48 @@ class FlashForge:
         learn: bool = True,
         on_event: Optional[Any] = None,
     ) -> ForgeResult:
+        import contextlib
+
+        scope_cm = (
+            self.client.usage_scope()
+            if callable(getattr(self.client, "usage_scope", None))
+            else contextlib.nullcontext()
+        )
+        with scope_cm:
+            if not callable(getattr(self.client, "usage_scope", None)):
+                self.client.reset_stats()
+            return await self._solve_scoped(
+                prompt,
+                force_mode=force_mode,
+                external_test_code=external_test_code,
+                learn=learn,
+                on_event=on_event,
+            )
+
+    def _usage_fields(self, raw_trace: Any = None) -> tuple[dict[str, int], int, bool, int]:
+        stats = dict(self.client.stats_dict())
+        client_cancelled = int(stats.get("cancelled_calls", 0))
+        trace_cancelled = int(getattr(raw_trace, "cancelled_calls", 0) or 0) if raw_trace is not None else 0
+        cancelled = max(client_cancelled, trace_cancelled)
+        stats["cancelled_calls"] = cancelled
+        partial = max(
+            int(stats.get("partial_completion_tokens", 0)),
+            int(getattr(raw_trace, "partial_completion_tokens", 0) or 0) if raw_trace is not None else 0,
+        )
+        if partial > 0:
+            stats["partial_completion_tokens"] = partial
+        return stats, cancelled, (cancelled == 0), partial
+
+    async def _solve_scoped(
+        self,
+        prompt: str,
+        *,
+        force_mode: Optional[TaskMode] = None,
+        external_test_code: Optional[str] = None,
+        learn: bool = True,
+        on_event: Optional[Any] = None,
+    ) -> ForgeResult:
         t0 = time.perf_counter()
-        self.client.reset_stats()
         await self.client.probe()
 
         def _emit(ev: dict[str, Any]) -> None:
@@ -378,13 +421,25 @@ class FlashForge:
                 )
             )
             wall_s = time.perf_counter() - t0
-            _emit({"engine": "fast", "event": "done", "elapsed_s": wall_s, "summary": "fast pass complete", "verified": False})
+            stats, cancelled, complete, partial = self._usage_fields()
+            _emit({
+                "engine": "fast",
+                "event": "done",
+                "elapsed_s": wall_s,
+                "summary": "fast pass complete",
+                "verified": False,
+                "cancelled_calls": cancelled,
+                "usage_complete": complete,
+            })
             return ForgeResult(
                 mode="fast",
                 answer=res.content,
                 wall_s=wall_s,
-                token_stats=self.client.stats_dict(),
+                token_stats=stats,
                 verified=False,
+                cancelled_calls=cancelled,
+                usage_complete=complete,
+                partial_completion_tokens=partial,
             )
 
         if mode == "code":
@@ -431,16 +486,20 @@ class FlashForge:
                 _emit({"engine": "code", "event": "flywheel_recorded", "domain": "code"})
             fence = getattr(trace, "target_language", None) or "python"
             formatted = f"```{fence}\n{trace.winner_code}\n```"
+            stats, cancelled, complete, partial = self._usage_fields(trace)
             return ForgeResult(
                 mode="code",
                 answer=formatted,
                 code=trace.winner_code,
                 raw_trace=trace,
                 wall_s=time.perf_counter() - t0,
-                token_stats=self.client.stats_dict(),
+                token_stats=stats,
                 lesson_learned=lesson,
                 verified=trace.verified,
                 flywheel_recorded=flywheel_recorded,
+                cancelled_calls=cancelled,
+                usage_complete=complete,
+                partial_completion_tokens=partial,
             )
 
         if mode == "lean":
@@ -453,14 +512,18 @@ class FlashForge:
             )
             wall_s = time.perf_counter() - t0
             formatted = f"```lean\n{ltrace.winner_code}\n```" if ltrace.winner_code else ""
+            stats, cancelled, complete, partial = self._usage_fields(ltrace)
             return ForgeResult(
                 mode="lean",
                 answer=formatted,
                 code=ltrace.winner_code,
                 raw_trace=ltrace,
                 wall_s=wall_s,
-                token_stats=self.client.stats_dict(),
+                token_stats=stats,
                 verified=bool(ltrace.verified),
+                cancelled_calls=cancelled,
+                usage_complete=complete,
+                partial_completion_tokens=partial,
             )
 
         if mode == "think":
@@ -474,14 +537,26 @@ class FlashForge:
             )
             wall_s = time.perf_counter() - t0
             think_verified = bool(ttrace.quant_verified)
-            _emit({"engine": "think", "event": "done", "elapsed_s": round(wall_s, 2), "verified": think_verified, "summary": "council synthesis complete"})
+            stats, cancelled, complete, partial = self._usage_fields(ttrace)
+            _emit({
+                "engine": "think",
+                "event": "done",
+                "elapsed_s": round(wall_s, 2),
+                "verified": think_verified,
+                "cancelled_calls": cancelled,
+                "usage_complete": complete,
+                "summary": "council synthesis complete",
+            })
             return ForgeResult(
                 mode="think",
                 answer=ttrace.final_answer,
                 raw_trace=ttrace,
                 wall_s=wall_s,
-                token_stats=self.client.stats_dict(),
+                token_stats=stats,
                 verified=think_verified,
+                cancelled_calls=cancelled,
+                usage_complete=complete,
+                partial_completion_tokens=partial,
             )
 
         # mode == "reason"
@@ -526,15 +601,19 @@ class FlashForge:
         flywheel_recorded = self._maybe_record_flywheel(prompt, rtrace)
         if flywheel_recorded:
             _emit({"engine": "reason", "event": "flywheel_recorded", "domain": "math"})
+        stats, cancelled, complete, partial = self._usage_fields(rtrace)
         return ForgeResult(
             mode="reason",
             answer=rtrace.final_answer,
             raw_trace=rtrace,
             wall_s=time.perf_counter() - t0,
-            token_stats=self.client.stats_dict(),
+            token_stats=stats,
             lesson_learned=lesson,
             verified=rtrace.verified,
             flywheel_recorded=flywheel_recorded,
+            cancelled_calls=cancelled,
+            usage_complete=complete,
+            partial_completion_tokens=partial,
         )
 
     async def solve_repo_file(
@@ -547,8 +626,30 @@ class FlashForge:
         timeout_s: float = 60.0,
     ) -> dict[str, Any]:
         """Parallel role-seeded patching in isolated ephemeral git worktrees with hard reset."""
+        import contextlib
+
+        scope_cm = (
+            self.client.usage_scope()
+            if callable(getattr(self.client, "usage_scope", None))
+            else contextlib.nullcontext()
+        )
+        with scope_cm:
+            if not callable(getattr(self.client, "usage_scope", None)):
+                self.client.reset_stats()
+            return await self._solve_repo_file_scoped(
+                repo_dir, target_rel_path, task_prompt, verify_cmd, timeout_s=timeout_s
+            )
+
+    async def _solve_repo_file_scoped(
+        self,
+        repo_dir: str | Path,
+        target_rel_path: str,
+        task_prompt: str,
+        verify_cmd: str,
+        *,
+        timeout_s: float = 60.0,
+    ) -> dict[str, Any]:
         t0 = time.perf_counter()
-        self.client.reset_stats()
         await self.client.probe()
 
         repo = Path(repo_dir).resolve()

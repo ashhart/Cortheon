@@ -5,13 +5,15 @@ prompt caching, libtfgrammar structured outputs, thinking budgets, and loop_guar
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import contextvars
 import ipaddress
 import json
 import re
 import time
 from dataclasses import dataclass, field
 from itertools import combinations
-from typing import Any, Optional
+from typing import Any, Iterator, Optional
 from urllib.parse import urlparse
 
 import httpx
@@ -146,6 +148,45 @@ class CallSpec:
     stop: Optional[list[str]] = None
 
 
+@dataclass
+class UsageScope:
+    """Isolated per-solve usage & cancellation accounting (safe across concurrent proxy solves)."""
+
+    calls: int = 0
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    reasoning_tokens: int = 0
+    cached_tokens: int = 0
+    cancelled_calls: int = 0
+    partial_completion_tokens: int = 0
+
+    @property
+    def usage_complete(self) -> bool:
+        return self.cancelled_calls == 0
+
+    def reset(self) -> None:
+        self.calls = 0
+        self.prompt_tokens = 0
+        self.completion_tokens = 0
+        self.reasoning_tokens = 0
+        self.cached_tokens = 0
+        self.cancelled_calls = 0
+        self.partial_completion_tokens = 0
+
+    def to_dict(self) -> dict[str, int]:
+        out = {
+            "calls": self.calls,
+            "prompt_tokens": self.prompt_tokens,
+            "completion_tokens": self.completion_tokens,
+            "reasoning_tokens": self.reasoning_tokens,
+            "cached_tokens": self.cached_tokens,
+            "cancelled_calls": self.cancelled_calls,
+        }
+        if self.partial_completion_tokens > 0:
+            out["partial_completion_tokens"] = self.partial_completion_tokens
+        return out
+
+
 class TensorFoldClient:
     """Async HTTP client tuned for TensorFold native Metal/CUDA servers."""
 
@@ -182,12 +223,18 @@ class TensorFoldClient:
             timeout=httpx.Timeout(timeout_s, connect=10.0),
             trust_env=not _is_loopback_url(self.base_url),
         )
-        # Running telemetry
+        # Running telemetry (client-level cumulative + ContextVar-scoped per-solve accounting)
         self.total_calls = 0
         self.total_prompt_tokens = 0
         self.total_completion_tokens = 0
         self.total_cached_tokens = 0
         self.total_reasoning_tokens = 0
+        self.total_cancelled_calls = 0
+        self.total_partial_completion_tokens = 0
+        self._probe_lock = asyncio.Lock()
+        self._usage_scope_var: contextvars.ContextVar[Optional[UsageScope]] = contextvars.ContextVar(
+            f"cortheon_usage_scope_{id(self)}", default=None
+        )
 
     async def close(self) -> None:
         await self._http.aclose()
@@ -199,81 +246,161 @@ class TensorFoldClient:
     async def __aexit__(self, *exc: Any) -> None:
         await self.close()
 
+    @contextlib.contextmanager
+    def usage_scope(self) -> Iterator[UsageScope]:
+        """Bind a fresh per-solve UsageScope inherited by all child asyncio tasks of this solve."""
+        scope = UsageScope()
+        token = self._usage_scope_var.set(scope)
+        try:
+            yield scope
+        finally:
+            self._usage_scope_var.reset(token)
+
+    def current_usage_scope(self) -> Optional[UsageScope]:
+        return self._usage_scope_var.get()
+
+    def _record_usage(self, prompt_tok: int, comp_tok: int, cached_tok: int, reason_tok: int) -> None:
+        self.total_calls += 1
+        self.total_prompt_tokens += prompt_tok
+        self.total_completion_tokens += comp_tok
+        self.total_cached_tokens += cached_tok
+        self.total_reasoning_tokens += reason_tok
+        scope = self._usage_scope_var.get()
+        if scope is not None:
+            scope.calls += 1
+            scope.prompt_tokens += prompt_tok
+            scope.completion_tokens += comp_tok
+            scope.cached_tokens += cached_tok
+            scope.reasoning_tokens += reason_tok
+
+    def _record_cancelled_call(self, *, partial_completion_tokens: int = 0) -> None:
+        self.total_cancelled_calls += 1
+        pt = max(0, int(partial_completion_tokens))
+        self.total_partial_completion_tokens += pt
+        scope = self._usage_scope_var.get()
+        if scope is not None:
+            scope.cancelled_calls += 1
+            scope.partial_completion_tokens += pt
+
     def reset_stats(self) -> None:
+        scope = self._usage_scope_var.get()
+        if scope is not None:
+            scope.reset()
+            return
         self.total_calls = 0
         self.total_prompt_tokens = 0
         self.total_completion_tokens = 0
         self.total_cached_tokens = 0
         self.total_reasoning_tokens = 0
+        self.total_cancelled_calls = 0
+        self.total_partial_completion_tokens = 0
 
     def stats_dict(self) -> dict[str, int]:
-        return {
+        scope = self._usage_scope_var.get()
+        if scope is not None:
+            return scope.to_dict()
+        out = {
             "calls": self.total_calls,
             "prompt_tokens": self.total_prompt_tokens,
             "completion_tokens": self.total_completion_tokens,
             "reasoning_tokens": self.total_reasoning_tokens,
             "cached_tokens": self.total_cached_tokens,
+            "cancelled_calls": self.total_cancelled_calls,
         }
+        if self.total_partial_completion_tokens > 0:
+            out["partial_completion_tokens"] = self.total_partial_completion_tokens
+        return out
 
     async def probe(self) -> ModelCapabilities:
         if self._caps is not None:
             return self._caps
-        r = await self._http.get(f"{self.base_url}/models")
-        r.raise_for_status()
-        data = r.json().get("data", [])
-        if not data:
-            raise RuntimeError(f"No models reported by {self.base_url}/models")
-        entry = data[0]
-        if self.requested_model:
-            for item in data:
-                if item.get("id") == self.requested_model:
-                    entry = item
-                    break
-        caps_raw = entry.get("capabilities")
-        caps_dict = caps_raw if isinstance(caps_raw, dict) else {}
-        caps_list = {str(x).lower() for x in caps_raw if isinstance(x, str)} if isinstance(caps_raw, list) else set()
-        reasoning_raw = entry.get("reasoning")
-        reasoning_info = reasoning_raw if isinstance(reasoning_raw, dict) else {}
-        # Detect whether backend is TensorFold native vs generic OpenAI-compatible (Ollama/vLLM/llama.cpp/LM Studio)
-        is_tensorfold = (entry.get("owned_by") == "tensorfold") or bool(caps_dict.keys() & _TENSORFOLD_CAP_KEYS)
-        meta_raw = entry.get("meta")
-        meta = meta_raw if isinstance(meta_raw, dict) else {}
-        ctx_len = int(
-            entry.get("context_length")
-            or entry.get("max_model_len")
-            or meta.get("n_ctx")
-            or 32768
-        )
-        efforts_raw = reasoning_info.get("supported_efforts")
-        supported_efforts = [str(e) for e in efforts_raw] if isinstance(efforts_raw, (list, tuple)) else []
-        reasoning_flag = (
-            bool(caps_dict.get("reasoning", False))
-            if is_tensorfold
-            else (
-                bool(caps_dict.get("reasoning", False))
-                or (reasoning_raw is True)
-                or bool(caps_list & {"reasoning", "thinking"})
+        async with self._probe_lock:
+            if self._caps is not None:
+                return self._caps
+            r = await self._http.get(f"{self.base_url}/models")
+            r.raise_for_status()
+            data = r.json().get("data", [])
+            if not data:
+                raise RuntimeError(f"No models reported by {self.base_url}/models")
+            if self.requested_model:
+                requested = self.requested_model
+                matched = next((item for item in data if item.get("id") == requested), None)
+                if matched is None:
+                    for item in data:
+                        aliases = item.get("aliases")
+                        if isinstance(aliases, (list, tuple)) and requested in aliases:
+                            matched = item
+                            break
+                        alias_single = item.get("alias")
+                        if isinstance(alias_single, str) and alias_single == requested:
+                            matched = item
+                            break
+                if matched is None:
+                    available: list[str] = []
+                    for item in data:
+                        mid = str(item.get("id", ""))
+                        alias_vals: list[str] = []
+                        item_aliases = item.get("aliases")
+                        if isinstance(item_aliases, (list, tuple)):
+                            alias_vals.extend(str(a) for a in item_aliases if a)
+                        item_alias = item.get("alias")
+                        if isinstance(item_alias, str) and item_alias and item_alias not in alias_vals:
+                            alias_vals.append(item_alias)
+                        available.append(
+                            f"{mid} (aliases: {', '.join(alias_vals)})" if alias_vals else mid
+                        )
+                    raise RuntimeError(
+                        f"Requested model {requested!r} was not found at {self.base_url}/models. "
+                        f"Available models: {', '.join(available)}"
+                    )
+                entry = matched
+            else:
+                entry = data[0]
+            caps_raw = entry.get("capabilities")
+            caps_dict = caps_raw if isinstance(caps_raw, dict) else {}
+            caps_list = {str(x).lower() for x in caps_raw if isinstance(x, str)} if isinstance(caps_raw, list) else set()
+            reasoning_raw = entry.get("reasoning")
+            reasoning_info = reasoning_raw if isinstance(reasoning_raw, dict) else {}
+            # Detect whether backend is TensorFold native vs generic OpenAI-compatible (Ollama/vLLM/llama.cpp/LM Studio)
+            is_tensorfold = (entry.get("owned_by") == "tensorfold") or bool(caps_dict.keys() & _TENSORFOLD_CAP_KEYS)
+            meta_raw = entry.get("meta")
+            meta = meta_raw if isinstance(meta_raw, dict) else {}
+            ctx_len = int(
+                entry.get("context_length")
+                or entry.get("max_model_len")
+                or meta.get("n_ctx")
+                or 32768
             )
-        )
-        self._caps = ModelCapabilities(
-            model_id=entry["id"],
-            context_length=ctx_len,
-            structures=bool(caps_dict.get("structures", False)) if is_tensorfold else True,
-            thinking_budget=bool(caps_dict.get("thinking_budget", False)) if is_tensorfold else False,
-            reasoning=reasoning_flag,
-            reasoning_optional=bool(caps_dict.get("reasoning_optional", True)) if is_tensorfold else True,
-            thinking_switch=bool(caps_dict.get("thinking_switch", False)) if is_tensorfold else False,
-            loop_guard=bool(caps_dict.get("loop_guard", False)) if is_tensorfold else False,
-            answer_limit=bool(caps_dict.get("answer_limit", False)) if is_tensorfold else False,
-            prompt_cache=bool(caps_dict.get("prompt_cache", False)) if is_tensorfold else False,
-            logprobs=bool(caps_dict.get("logprobs", False)) or ("logprobs" in caps_list),
-            decides=bool(caps_dict.get("decides", False)) if is_tensorfold else False,
-            supported_efforts=supported_efforts,
-        )
-        self._is_tensorfold = is_tensorfold
-        # llama-server reports owned_by="llamacpp" and does not advertise TensorFold thinking_budget.
-        self._is_llamacpp = entry.get("owned_by") == "llamacpp"
-        return self._caps
+            efforts_raw = reasoning_info.get("supported_efforts")
+            supported_efforts = [str(e) for e in efforts_raw] if isinstance(efforts_raw, (list, tuple)) else []
+            reasoning_flag = (
+                bool(caps_dict.get("reasoning", False))
+                if is_tensorfold
+                else (
+                    bool(caps_dict.get("reasoning", False))
+                    or (reasoning_raw is True)
+                    or bool(caps_list & {"reasoning", "thinking"})
+                )
+            )
+            self._caps = ModelCapabilities(
+                model_id=entry["id"],
+                context_length=ctx_len,
+                structures=bool(caps_dict.get("structures", False)) if is_tensorfold else True,
+                thinking_budget=bool(caps_dict.get("thinking_budget", False)) if is_tensorfold else False,
+                reasoning=reasoning_flag,
+                reasoning_optional=bool(caps_dict.get("reasoning_optional", True)) if is_tensorfold else True,
+                thinking_switch=bool(caps_dict.get("thinking_switch", False)) if is_tensorfold else False,
+                loop_guard=bool(caps_dict.get("loop_guard", False)) if is_tensorfold else False,
+                answer_limit=bool(caps_dict.get("answer_limit", False)) if is_tensorfold else False,
+                prompt_cache=bool(caps_dict.get("prompt_cache", False)) if is_tensorfold else False,
+                logprobs=bool(caps_dict.get("logprobs", False)) or ("logprobs" in caps_list),
+                decides=bool(caps_dict.get("decides", False)) if is_tensorfold else False,
+                supported_efforts=supported_efforts,
+            )
+            self._is_tensorfold = is_tensorfold
+            # llama-server reports owned_by="llamacpp" and does not advertise TensorFold thinking_budget.
+            self._is_llamacpp = entry.get("owned_by") == "llamacpp"
+            return self._caps
 
     @property
     def caps(self) -> ModelCapabilities:
@@ -468,7 +595,11 @@ class TensorFoldClient:
         payload = self._build_payload(spec)
         async with self._sem:
             t0 = time.perf_counter()
-            resp, err, payload = await self._post_with_fallback(payload)
+            try:
+                resp, err, payload = await self._post_with_fallback(payload)
+            except asyncio.CancelledError:
+                self._record_cancelled_call()
+                raise
             dt = time.perf_counter() - t0
             if resp is None:
                 return CompletionResult(
@@ -487,11 +618,7 @@ class TensorFoldClient:
             content, reasoning, finish_reason, prompt_tok, comp_tok, cached_tok, reason_tok = (
                 self._parse_completion_json(resp.json())
             )
-            self.total_calls += 1
-            self.total_prompt_tokens += prompt_tok
-            self.total_completion_tokens += comp_tok
-            self.total_cached_tokens += cached_tok
-            self.total_reasoning_tokens += reason_tok
+            self._record_usage(prompt_tok, comp_tok, cached_tok, reason_tok)
 
             if reason_tok > 0 or bool(reasoning):
                 self._observed_reasoning = True
@@ -560,15 +687,15 @@ class TensorFoldClient:
                     retry_payload["max_tokens"] = next_max
 
                 if retry_payload is not None:
-                    resp2, _, _ = await self._post_with_fallback(retry_payload)
+                    try:
+                        resp2, _, _ = await self._post_with_fallback(retry_payload)
+                    except asyncio.CancelledError:
+                        self._record_cancelled_call()
+                        raise
                     dt = time.perf_counter() - t0
                     if resp2 is not None:
                         c2, r2, fr2, pt2, ct2, cat2, rt2 = self._parse_completion_json(resp2.json())
-                        self.total_calls += 1
-                        self.total_prompt_tokens += pt2
-                        self.total_completion_tokens += ct2
-                        self.total_cached_tokens += cat2
-                        self.total_reasoning_tokens += rt2
+                        self._record_usage(pt2, ct2, cat2, rt2)
                         prompt_tok += pt2
                         comp_tok += ct2
                         cached_tok += cat2

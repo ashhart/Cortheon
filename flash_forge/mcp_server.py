@@ -1208,6 +1208,8 @@ class MCPServer:
                 "verified": res.verified,
                 "wall_s": round(res.wall_s, 3),
                 "token_stats": res.token_stats,
+                "cancelled_calls": res.cancelled_calls,
+                "usage_complete": res.usage_complete,
                 "lesson_learned": res.lesson_learned,
             }
 

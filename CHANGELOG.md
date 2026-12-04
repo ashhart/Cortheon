@@ -5,6 +5,13 @@ All notable changes to Cortheon are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- **Per-Solve Usage Isolation for Concurrent Requests ([#21](https://github.com/ashhart/Cortheon/issues/21), reported by `@DonnieFi`):** Added `contextvars`-scoped `UsageScope` (`TensorFoldClient.usage_scope()`) so concurrent `FlashForge.solve()` / `solve_repo_file()` / proxy requests and all child `asyncio` tasks report isolated per-solve token & call counts while sharing one pooled `TensorFoldClient` and semaphore.
+- **Explicit Model Override Matching & Fail-Closed Probing ([#22](https://github.com/ashhart/Cortheon/issues/22), reported by `@DonnieFi`):** `TensorFoldClient.probe()` now matches explicit `model` overrides against exact `/v1/models` `id` first, then advertised `aliases`/`alias`, and raises `RuntimeError` listing available models/aliases instead of silently falling back to `data[0]`. Also exposed `--model` on `cortheon proxy`.
+- **Incomplete-Usage Telemetry for Cancelled In-Flight Calls ([#23](https://github.com/ashhart/Cortheon/issues/23), reported by `@DonnieFi`):** Track genuinely cancelled in-flight inference calls (`cancelled_calls`, `usage_complete`, and optional `partial_completion_tokens`) across `TensorFoldClient`, `ReasonForgeTrace`, `ForgeResult`, proxy `x_flash_forge` (OpenAI JSON/SSE + Anthropic), Cockpit records, and MCP `cortheon_verify`, while keeping semaphore-queued cancellations and unlaunched Stage-1B branches flagged as complete.
+
 ## [2.10.0] - 2026-12-03
 
 ### Added

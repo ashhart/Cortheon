@@ -79,6 +79,9 @@ class ReasonForgeTrace:
     repair_trajectories: list[dict[str, Any]] = field(default_factory=list)
     used_bullet_ids: list[str] = field(default_factory=list)
     card_free: bool = False
+    cancelled_calls: int = 0
+    usage_complete: bool = True
+    partial_completion_tokens: int = 0
 
 
 _ANSWER_LINE_RE = re.compile(r"^\s*(?:FINAL[_\s]*)?ANSWER\s*[:=]\s*(.+?)\s*$", re.IGNORECASE)
@@ -860,22 +863,26 @@ async def solve_reasoning(
                 )
 
             fix_tb = 450 if attempt == 1 else 650
-            fix_res = await client.complete(
-                CallSpec(
-                    messages=[
-                        {"role": "system", "content": shared_sys},
-                        {"role": "user", "content": fix_user},
-                    ],
-                    tag=f"{base_tag}_fix{attempt}",
-                    max_tokens=fix_tb + 2000,
-                    temperature=0.15 if attempt == 1 else 0.30,
-                    seed=seed + 1000 * attempt,
-                    enable_thinking=True,
-                    thinking_budget=fix_tb,
-                    reasoning_effort=pal_effort,
-                    loop_guard=True,
+            try:
+                fix_res = await client.complete(
+                    CallSpec(
+                        messages=[
+                            {"role": "system", "content": shared_sys},
+                            {"role": "user", "content": fix_user},
+                        ],
+                        tag=f"{base_tag}_fix{attempt}",
+                        max_tokens=fix_tb + 2000,
+                        temperature=0.15 if attempt == 1 else 0.30,
+                        seed=seed + 1000 * attempt,
+                        enable_thinking=True,
+                        thinking_budget=fix_tb,
+                        reasoning_effort=pal_effort,
+                        loop_guard=True,
+                    )
                 )
-            )
+            except asyncio.CancelledError:
+                _cancelled_during_complete[0] += 1
+                raise
             extra_tok += int(getattr(fix_res, "completion_tokens", 0) or 0)
             out.latency_s += float(fix_res.latency_s or 0.0)
             if not fix_res.ok:
@@ -916,6 +923,30 @@ async def solve_reasoning(
                 out.error = repaired.error
         return extra_tok
 
+    _base_client_cancelled = int(
+        client.stats_dict().get("cancelled_calls", 0)
+        if callable(getattr(client, "stats_dict", None))
+        else 0
+    )
+    _base_client_partial = int(
+        client.stats_dict().get("partial_completion_tokens", 0)
+        if callable(getattr(client, "stats_dict", None))
+        else 0
+    )
+    _cancelled_during_complete = [0]
+
+    def _finalize_usage_telemetry() -> None:
+        if isinstance(client, TensorFoldClient):
+            cur_stats = client.stats_dict()
+            cc = max(0, int(cur_stats.get("cancelled_calls", 0)) - _base_client_cancelled)
+            pt = max(0, int(cur_stats.get("partial_completion_tokens", 0)) - _base_client_partial)
+        else:
+            cc = _cancelled_during_complete[0]
+            pt = 0
+        trace.cancelled_calls = cc
+        trace.usage_complete = cc == 0
+        trace.partial_completion_tokens = pt
+
     async def _run_single_slot(
         idx: int,
         name: str,
@@ -927,7 +958,11 @@ async def solve_reasoning(
         repairs: Optional[int] = None,
     ) -> tuple[int, BranchOutcome, int, float]:
         slot_t0 = time.perf_counter()
-        res = await client.complete(spec)
+        try:
+            res = await client.complete(spec)
+        except asyncio.CancelledError:
+            _cancelled_during_complete[0] += 1
+            raise
         tok = int(getattr(res, "completion_tokens", 0) or 0)
         out = BranchOutcome(
             name=name,
@@ -1709,6 +1744,7 @@ async def solve_reasoning(
         trace.consensus_type = "fallback_extract"
         trace.final_explanation = best_raw.raw_content if best_raw else ""
         trace.wall_s = time.perf_counter() - t0
+        _finalize_usage_telemetry()
         _emit(
             on_event,
             {
@@ -1716,6 +1752,8 @@ async def solve_reasoning(
                 "event": "done",
                 "elapsed_s": round(trace.wall_s, 2),
                 "verified": trace.verified,
+                "cancelled_calls": trace.cancelled_calls,
+                "usage_complete": trace.usage_complete,
                 "summary": f"{trace.consensus_type} -> {trace.final_answer}",
             },
         )
@@ -1825,6 +1863,7 @@ async def solve_reasoning(
         + (f"\nVerification Output (`{best_member.name}`):\n```\n{stdout_preview}\n```" if stdout_preview else "")
     )
     trace.wall_s = time.perf_counter() - t0
+    _finalize_usage_telemetry()
     _emit(
         on_event,
         {
@@ -1832,6 +1871,8 @@ async def solve_reasoning(
             "event": "done",
             "elapsed_s": round(trace.wall_s, 2),
             "verified": trace.verified,
+            "cancelled_calls": trace.cancelled_calls,
+            "usage_complete": trace.usage_complete,
             "summary": f"{trace.consensus_type} -> {trace.final_answer}",
         },
     )

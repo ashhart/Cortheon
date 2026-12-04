@@ -117,6 +117,27 @@ def _format_reply_and_meta(result: Any) -> tuple[str, dict[str, Any]]:
     else:
         reply_text = result.answer
         meta = {"mode": result.mode, "wall_s": round(result.wall_s, 2)}
+    cancelled_calls = int(
+        getattr(
+            result,
+            "cancelled_calls",
+            (result.token_stats or {}).get("cancelled_calls", 0),
+        )
+        or 0
+    )
+    usage_complete = bool(getattr(result, "usage_complete", cancelled_calls == 0))
+    meta["cancelled_calls"] = cancelled_calls
+    meta["usage_complete"] = usage_complete
+    partial_tok = int(
+        getattr(
+            result,
+            "partial_completion_tokens",
+            (result.token_stats or {}).get("partial_completion_tokens", 0),
+        )
+        or 0
+    )
+    if partial_tok > 0:
+        meta["partial_completion_tokens"] = partial_tok
     return reply_text, meta
 
 
@@ -207,6 +228,8 @@ def create_app(
                     "wall_s": round(float(result.wall_s), 2),
                     "verified": bool(result.verified),
                     "calls": int(result.token_stats.get("calls", 0)),
+                    "cancelled_calls": int(getattr(result, "cancelled_calls", result.token_stats.get("cancelled_calls", 0))),
+                    "usage_complete": bool(getattr(result, "usage_complete", True)),
                     "tokens": tok,
                     "aborted_slots": aborted,
                     "summary": str(result.answer or "")[:120],
@@ -561,6 +584,7 @@ def create_app(
                 "type": "message_delta",
                 "delta": {"stop_reason": "end_turn", "stop_sequence": None},
                 "usage": {"output_tokens": out_tok},
+                "x_flash_forge": meta,
             }) + "\n\n"
             yield "event: message_stop\ndata: " + json.dumps({"type": "message_stop"}) + "\n\n"
 

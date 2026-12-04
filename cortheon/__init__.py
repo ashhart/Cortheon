@@ -4,7 +4,7 @@ __version__ = "2.10.0"
 
 from flash_forge.auto_forge import AutoForgeConfig, AutoForgeResult, run_auto_forge
 
-from flash_forge.client import CompletionResult, ModelCapabilities, TensorFoldClient
+from flash_forge.client import CompletionResult, ModelCapabilities, TensorFoldClient, UsageScope
 from flash_forge.code_forge import CodeCandidate, CodeForgeTrace, check_python_hygiene, detect_target_language
 from flash_forge.dev_agent import DevForgeResult, RepoForgeResult, run_dev_forge, run_repo_forge
 from flash_forge.engine import FlashForge as Cortheon
@@ -119,6 +119,7 @@ __all__ = [
     "CortheonConfig",
     "CortheonResult",
     "TensorFoldClient",
+    "UsageScope",
     "ModelCapabilities",
     "CompletionResult",
     "CockpitBus",
