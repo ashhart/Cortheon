@@ -11,16 +11,70 @@ use crate::timeline::Timeline;
 use anyhow::{anyhow, Result};
 use futures::StreamExt;
 use serde_json::{json, Map, Value};
+use std::net::IpAddr;
 use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::{mpsc, Semaphore};
 
+const TENSORFOLD_CAP_KEYS: &[&str] = &[
+    "structures",
+    "thinking_budget",
+    "reasoning_optional",
+    "thinking_switch",
+    "loop_guard",
+    "answer_limit",
+    "prompt_cache",
+    "decides",
+];
+
+pub fn is_loopback_url(url: &str) -> bool {
+    let Ok(parsed) = reqwest::Url::parse(url) else {
+        return false;
+    };
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
+    if host.eq_ignore_ascii_case("localhost") {
+        return true;
+    }
+    let bare = host
+        .strip_prefix('[')
+        .and_then(|h| h.strip_suffix(']'))
+        .unwrap_or(host);
+    match bare.parse::<IpAddr>() {
+        Ok(IpAddr::V4(v4)) => v4.is_loopback(),
+        Ok(IpAddr::V6(v6)) => {
+            if v6.is_loopback() {
+                return true;
+            }
+            let o = v6.octets();
+            o[..10] == [0; 10] && o[10] == 0xff && o[11] == 0xff && o[12] == 127
+        }
+        Err(_) => false,
+    }
+}
+
+pub fn looks_like_reasoning_model(model_id: &str) -> bool {
+    static REASONER: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"(?i)(?:^|[^a-z0-9])(?:deepseek|ds\d|r1|qwq|qwen3|qwen[-_]?4(?:[^a-z0-9]|$)|glm[-_]?5|nemotron|inkling|o[134](?:[-_]|$)|thinking|reasoner|gemma[-_]?4|bonsai)").unwrap()
+    });
+    !model_id.is_empty() && REASONER.is_match(model_id)
+}
+
+pub fn is_qwen4_model(model_id: &str) -> bool {
+    static QWEN4: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"(?i)(?:^|[^a-z0-9])qwen[-_]?4(?:[^a-z0-9]|$)").unwrap()
+    });
+    !model_id.is_empty() && QWEN4.is_match(model_id)
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Caps {
     pub model_id: String,
     pub context_length: i64,
+    pub reasoning: bool,
     pub reasoning_optional: bool,
     pub structures: bool,
     pub thinking_budget: bool,
@@ -28,6 +82,7 @@ pub struct Caps {
     pub loop_guard: bool,
     pub supported_efforts: Vec<String>,
     pub is_tensorfold: bool,
+    pub is_llamacpp: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -139,6 +194,7 @@ pub struct Endpoint {
     reasoning_token_floor: AtomicI64,
     template_kwargs_rejected: AtomicBool,
     reasoning_effort_rejected: AtomicBool,
+    reasoning_budget_tokens_rejected: AtomicBool,
     native_capture_rejected: AtomicBool,
 }
 
@@ -154,14 +210,18 @@ impl FromStr for Sampling {
         let fields: Map<String, Value> = serde_json::from_str(raw)?;
         for (key, value) in &fields {
             let valid = match key.as_str() {
-                "temperature" => value.as_f64().is_some_and(|n| n >= 0.0),
+                "temperature" => value.as_f64().is_some_and(|n| n.is_finite() && n >= 0.0),
                 "top_p" | "min_p" => value.as_f64().is_some_and(|n| (0.0..=1.0).contains(&n)),
                 "top_k" => value.as_u64().is_some(),
+                "presence_penalty" => value.as_f64().is_some_and(|n| (-2.0..=2.0).contains(&n)),
+                "repetition_penalty" => value.as_f64().is_some_and(|n| n.is_finite() && n > 0.0),
                 "reasoning_effort" => value.is_string(),
                 "chat_template_kwargs" => value.as_object().is_some_and(|kwargs| {
-                    kwargs
-                        .iter()
-                        .all(|(k, v)| k == "reasoning_effort" && (v.is_string() || v.is_number()))
+                    kwargs.iter().all(|(k, v)| match k.as_str() {
+                        "reasoning_effort" => v.is_string() || v.is_number(),
+                        "enable_thinking" | "preserve_thinking" => v.is_boolean(),
+                        _ => false,
+                    })
                 }),
                 _ => false,
             };
@@ -217,13 +277,15 @@ enum Listener<'a> {
 #[derive(Clone, Copy)]
 enum OptionalFields {
     NativeCapture = 1,
-    Grammar = 2,
-    Template = 4,
-    Effort = 8,
+    ReasoningBudget = 2,
+    Grammar = 4,
+    Template = 8,
+    Effort = 16,
 }
 
-const OPTIONAL: [OptionalFields; 4] = [
+const OPTIONAL: [OptionalFields; 5] = [
     OptionalFields::NativeCapture,
+    OptionalFields::ReasoningBudget,
     OptionalFields::Grammar,
     OptionalFields::Template,
     OptionalFields::Effort,
@@ -233,11 +295,54 @@ impl OptionalFields {
     fn keys(self) -> &'static [&'static str] {
         match self {
             Self::NativeCapture => &["return_tokens", "verbose"],
+            Self::ReasoningBudget => &["reasoning_budget_tokens"],
             Self::Grammar => &["guided_choice", "response_format", "grammar_budget"],
             Self::Template => &["chat_template_kwargs"],
             Self::Effort => &["reasoning_effort"],
         }
     }
+}
+
+fn error_words(value: &Value) -> String {
+    match value {
+        Value::Array(items) => items
+            .iter()
+            .map(error_words)
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(" "),
+        Value::Object(_) if value.get("error").is_some() => error_words(&value["error"]),
+        Value::Object(_) if value.get("detail").is_some() => error_words(&value["detail"]),
+        Value::Object(_) => ["msg", "message"]
+            .into_iter()
+            .filter_map(|k| value[k].as_str())
+            .collect::<Vec<_>>()
+            .join(" "),
+        Value::String(text) => text.clone(),
+        _ => String::new(),
+    }
+    .to_ascii_lowercase()
+    .split(|c: char| !c.is_ascii_alphanumeric())
+    .filter(|s| !s.is_empty())
+    .collect::<Vec<_>>()
+    .join(" ")
+}
+
+/// True when a backend rejected a specific reasoning effort value (e.g. Qwen4 rejecting
+/// `"medium"` or `"minimal"`) or conflicting thinking settings, rather than rejecting the
+/// parameter name altogether. Retrying without the rejected control must not poison valid
+/// effort values on subsequent calls.
+fn is_effort_value_or_conflict_error(body: &str) -> bool {
+    let words = match serde_json::from_str::<Value>(body) {
+        Ok(value) => error_words(&value),
+        Err(_) => error_words(&Value::String(body.to_owned())),
+    };
+    words.contains("conflicting") && words.contains("thinking")
+        || words.contains("conflict thinking settings")
+        || words.contains("unsupported qwen4 reasoning effort")
+        || words.contains("unsupported reasoning effort value")
+        || words.contains("unexpected reasoning effort")
+        || (words.contains("reasoning effort") && words.contains("unknown variant"))
 }
 
 fn unsupported_fields(body: &str) -> u8 {
@@ -287,6 +392,7 @@ fn unsupported_fields(body: &str) -> u8 {
                 "unexpected keyword argument ",
                 "unrecognized field ",
                 "does not support ",
+                "unknown ",
             ]
             .iter()
             .any(|prefix| words.contains(&format!("{prefix}{name}")))
@@ -310,6 +416,27 @@ fn unsupported_fields(body: &str) -> u8 {
     }
 }
 
+fn model_aliases(entry: &Value) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some(aliases) = entry.get("aliases").and_then(Value::as_array) {
+        for alias in aliases {
+            if let Some(s) = alias.as_str().filter(|s| !s.is_empty()) {
+                out.push(s.to_owned());
+            }
+        }
+    }
+    if let Some(alias) = entry
+        .get("alias")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+    {
+        if !out.iter().any(|a| a == alias) {
+            out.push(alias.to_owned());
+        }
+    }
+    out
+}
+
 impl Endpoint {
     pub async fn connect(
         base_url: &str,
@@ -319,12 +446,15 @@ impl Endpoint {
         timeout_s: f64,
         max_parallel: usize,
     ) -> Result<Self> {
-        let http = reqwest::Client::builder()
+        let mut builder = reqwest::Client::builder()
             .timeout(Duration::from_secs_f64(timeout_s))
             .connect_timeout(Duration::from_secs(10))
             .pool_max_idle_per_host(16)
-            .tcp_nodelay(true)
-            .build()?;
+            .tcp_nodelay(true);
+        if is_loopback_url(base_url) {
+            builder = builder.no_proxy();
+        }
+        let http = builder.build()?;
         let base_url = base_url.trim_end_matches('/').to_string();
         let mut req = http.get(format!("{base_url}/models"));
         if let Some(k) = api_key {
@@ -343,14 +473,55 @@ impl Endpoint {
             Some(m) => data
                 .iter()
                 .find(|e| e["id"].as_str() == Some(m))
-                .ok_or_else(|| anyhow!("model {m:?} is absent from {base_url}/models"))?,
+                .or_else(|| {
+                    data.iter()
+                        .find(|e| model_aliases(e).iter().any(|alias| alias == m))
+                })
+                .ok_or_else(|| {
+                    let available: Vec<String> = data
+                        .iter()
+                        .map(|e| {
+                            let id = e["id"].as_str().unwrap_or("");
+                            let aliases = model_aliases(e);
+                            if aliases.is_empty() {
+                                id.to_owned()
+                            } else {
+                                format!("{id} (aliases: {})", aliases.join(", "))
+                            }
+                        })
+                        .collect();
+                    anyhow!(
+                        "Requested model {m:?} was not found at {base_url}/models. Available models: {}",
+                        available.join(", ")
+                    )
+                })?,
             None => &data[0],
         };
         let caps_raw = entry.get("capabilities").cloned().unwrap_or(json!({}));
-        let caps_nonempty = caps_raw.as_object().map(|o| !o.is_empty()).unwrap_or(false);
-        let is_tf =
-            caps_nonempty || entry.get("owned_by").and_then(|x| x.as_str()) == Some("tensorfold");
-        let b = |k: &str| caps_raw.get(k).and_then(|x| x.as_bool()).unwrap_or(false);
+        let caps_obj = caps_raw.as_object();
+        let caps_list_reasoning = caps_raw.as_array().is_some_and(|items| {
+            items.iter().any(|item| {
+                item.as_str().is_some_and(|s| {
+                    s.eq_ignore_ascii_case("reasoning") || s.eq_ignore_ascii_case("thinking")
+                })
+            })
+        });
+        let is_tf = entry.get("owned_by").and_then(|x| x.as_str()) == Some("tensorfold")
+            || caps_obj.is_some_and(|o| TENSORFOLD_CAP_KEYS.iter().any(|k| o.contains_key(*k)));
+        let is_llamacpp = entry.get("owned_by").and_then(|x| x.as_str()) == Some("llamacpp");
+        let b = |k: &str| {
+            caps_obj
+                .and_then(|o| o.get(k))
+                .and_then(|x| x.as_bool())
+                .unwrap_or(false)
+        };
+        let reasoning_flag = if is_tf {
+            b("reasoning")
+        } else {
+            b("reasoning")
+                || entry.get("reasoning").and_then(Value::as_bool) == Some(true)
+                || caps_list_reasoning
+        };
         let context_length = [
             &entry["context_length"],
             &entry["max_model_len"],
@@ -367,11 +538,19 @@ impl Endpoint {
                 .ok_or_else(|| anyhow!("model entry from {base_url}/models is missing its id"))?
                 .to_string(),
             context_length,
-            reasoning_optional: caps_raw["reasoning_optional"].as_bool().unwrap_or(true),
+            reasoning: reasoning_flag,
+            reasoning_optional: if is_tf {
+                caps_obj
+                    .and_then(|o| o.get("reasoning_optional"))
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true)
+            } else {
+                true
+            },
             structures: if is_tf { b("structures") } else { true },
-            thinking_budget: b("thinking_budget"),
-            thinking_switch: b("thinking_switch"),
-            loop_guard: b("loop_guard"),
+            thinking_budget: if is_tf { b("thinking_budget") } else { false },
+            thinking_switch: if is_tf { b("thinking_switch") } else { false },
+            loop_guard: if is_tf { b("loop_guard") } else { false },
             supported_efforts: entry
                 .get("reasoning")
                 .and_then(|r| r.get("supported_efforts"))
@@ -383,6 +562,7 @@ impl Endpoint {
                 })
                 .unwrap_or_default(),
             is_tensorfold: is_tf,
+            is_llamacpp,
         };
         Ok(Endpoint {
             base_url,
@@ -399,13 +579,38 @@ impl Endpoint {
             reasoning_token_floor: AtomicI64::new(0),
             template_kwargs_rejected: AtomicBool::new(false),
             reasoning_effort_rejected: AtomicBool::new(false),
+            reasoning_budget_tokens_rejected: AtomicBool::new(false),
             native_capture_rejected: AtomicBool::new(false),
         })
+    }
+
+    fn needs_reasoning_headroom(&self) -> bool {
+        let caps = &self.caps;
+        if caps.thinking_budget {
+            return false;
+        }
+        if !caps.supported_efforts.is_empty() {
+            return true;
+        }
+        !caps.is_tensorfold
+            && (self.observed_reasoning.load(Ordering::Relaxed)
+                || looks_like_reasoning_model(&caps.model_id))
+    }
+
+    fn max_tokens_with_reasoning_headroom(&self, max_tokens: i64) -> i64 {
+        if max_tokens <= 1 || !self.needs_reasoning_headroom() {
+            return max_tokens;
+        }
+        let safe = (self.caps.context_length / 2).clamp(1024, 16384);
+        let limit = max_tokens.max(safe);
+        let floor = self.reasoning_token_floor.load(Ordering::Relaxed).max(6144);
+        max_tokens.max(floor.min(limit))
     }
 
     /// Port of TensorFoldClient._build_payload.
     pub fn build_payload(&self, spec: &CallSpec) -> Value {
         let caps = &self.caps;
+        let is_qwen4 = is_qwen4_model(&caps.model_id);
         let msgs: Vec<Value> = spec
             .messages
             .iter()
@@ -432,12 +637,9 @@ impl Endpoint {
             o.insert("stop".into(), json!(stop));
         }
         let eff = |e: &str| caps.supported_efforts.iter().any(|x| x == e);
-        static REASONER: LazyLock<regex::Regex> = LazyLock::new(|| {
-            regex::Regex::new(r"(?i)(?:^|[^a-z0-9])(?:deepseek|ds\d|r1|qwq|qwen3|glm[-_]?5|nemotron|inkling|o[134](?:[-_]|$)|thinking|reasoner)").unwrap()
-        });
         let generic_reasoner = !caps.is_tensorfold
             && (self.observed_reasoning.load(Ordering::Relaxed)
-                || REASONER.is_match(&caps.model_id));
+                || looks_like_reasoning_model(&caps.model_id));
         if caps.thinking_switch {
             o.insert(
                 "chat_template_kwargs".into(),
@@ -446,6 +648,8 @@ impl Endpoint {
         } else if !spec.enable_thinking {
             if eff("none") {
                 o.insert("reasoning_effort".into(), json!("none"));
+            } else if eff("off") {
+                o.insert("reasoning_effort".into(), json!("off"));
             }
             o.insert(
                 "chat_template_kwargs".into(),
@@ -456,13 +660,21 @@ impl Endpoint {
             if caps.thinking_budget {
                 o.insert("thinking_budget".into(), json!(0));
             }
-            if let Some(effort) = ["none", "minimal"].into_iter().find(|e| eff(e)) {
+            if let Some(effort) = ["none", "off", "minimal"].into_iter().find(|e| eff(e)) {
                 o.insert("reasoning_effort".into(), json!(effort));
             }
         }
         if spec.enable_thinking {
             if let (Some(tb), true) = (spec.thinking_budget, caps.thinking_budget) {
                 o.insert("thinking_budget".into(), json!(tb));
+            } else if let (Some(tb), true) = (
+                spec.thinking_budget,
+                caps.is_llamacpp
+                    && !self
+                        .reasoning_budget_tokens_rejected
+                        .load(Ordering::Relaxed),
+            ) {
+                o.insert("reasoning_budget_tokens".into(), json!(tb));
             }
             if let Some(re) = spec.reasoning_effort.as_deref().filter(|r| eff(r)) {
                 o.insert("reasoning_effort".into(), json!(re));
@@ -487,26 +699,32 @@ impl Endpoint {
                 && !caps.thinking_budget
                 && spec.template_reasoning_effort.is_none()
             {
-                let effort = spec
-                    .reasoning_effort
-                    .as_deref()
-                    .filter(|e| matches!(*e, "low" | "medium" | "high"))
-                    .or_else(|| {
-                        spec.thinking_budget
-                            .map(|tb| if tb <= 1200 { "low" } else { "medium" })
-                    });
+                let effort = if is_qwen4 {
+                    match spec.reasoning_effort.as_deref() {
+                        Some("low" | "high" | "xhigh") => spec.reasoning_effort.as_deref(),
+                        Some("minimal") => Some("low"),
+                        Some("medium") => Some("high"),
+                        _ => spec
+                            .thinking_budget
+                            .map(|tb| if tb <= 1200 { "low" } else { "high" }),
+                    }
+                } else {
+                    spec.reasoning_effort
+                        .as_deref()
+                        .filter(|e| matches!(*e, "low" | "medium" | "high"))
+                        .or_else(|| {
+                            spec.thinking_budget
+                                .map(|tb| if tb <= 1200 { "low" } else { "medium" })
+                        })
+                };
                 if let Some(effort) = effort {
                     o.insert("reasoning_effort".into(), json!(effort));
                 }
             }
             if spec.template_reasoning_effort.is_none()
-                && spec.max_tokens > 1
-                && !caps.thinking_budget
-                && (!caps.supported_efforts.is_empty() || generic_reasoner)
+                && !o.contains_key("reasoning_budget_tokens")
             {
-                let safe = (caps.context_length / 2).clamp(1024, 16384);
-                let floor = self.reasoning_token_floor.load(Ordering::Relaxed).max(6144);
-                let mt = spec.max_tokens.max(floor.min(safe));
+                let mt = self.max_tokens_with_reasoning_headroom(spec.max_tokens);
                 o.insert("max_tokens".into(), json!(mt));
             }
         }
@@ -547,15 +765,63 @@ impl Endpoint {
         if let Some(cap) = self.max_tokens {
             o.insert("max_tokens".into(), json!(cap));
         }
+        let sampling_enables_thinking = self
+            .sampling
+            .0
+            .get("chat_template_kwargs")
+            .and_then(Value::as_object)
+            .and_then(|kw| kw.get("enable_thinking"))
+            .and_then(Value::as_bool);
         for (key, value) in &self.sampling.0 {
             if key == "chat_template_kwargs" {
                 let kwargs = o.entry(key.clone()).or_insert_with(|| json!({}));
-                kwargs
-                    .as_object_mut()
-                    .unwrap()
-                    .extend(value.as_object().unwrap().clone());
+                let target = kwargs.as_object_mut().unwrap();
+                for (k, v) in value.as_object().unwrap() {
+                    // On Qwen4, combining enable_thinking=false with a non-off reasoning_effort
+                    // returns HTTP 400. Preserve thinking-off on internal non-thinking calls
+                    // unless the caller explicitly forced enable_thinking=true.
+                    if is_qwen4
+                        && !spec.enable_thinking
+                        && sampling_enables_thinking != Some(true)
+                        && k == "reasoning_effort"
+                        && v.as_str() != Some("off")
+                    {
+                        continue;
+                    }
+                    target.insert(k.clone(), v.clone());
+                }
+            } else if is_qwen4
+                && !spec.enable_thinking
+                && sampling_enables_thinking != Some(true)
+                && key == "reasoning_effort"
+                && !matches!(value.as_str(), Some("none" | "off"))
+            {
+                continue;
             } else {
                 o.insert(key.clone(), value.clone());
+            }
+        }
+        // Avoid sending conflicting enable_thinking=true alongside explicit thinking-off overrides.
+        if spec.enable_thinking {
+            let explicit_off = o
+                .get("reasoning_effort")
+                .and_then(Value::as_str)
+                .is_some_and(|e| matches!(e, "none" | "off"))
+                || o.get("chat_template_kwargs")
+                    .and_then(Value::as_object)
+                    .is_some_and(|kw| {
+                        kw.get("reasoning_effort").and_then(Value::as_str) == Some("off")
+                            || kw.get("enable_thinking").and_then(Value::as_bool) == Some(false)
+                    });
+            if explicit_off {
+                if let Some(kw) = o
+                    .get_mut("chat_template_kwargs")
+                    .and_then(Value::as_object_mut)
+                {
+                    if kw.get("enable_thinking").and_then(Value::as_bool) == Some(true) {
+                        kw.remove("enable_thinking");
+                    }
+                }
             }
         }
         if let Some(seed) = self.deterministic_seed {
@@ -590,7 +856,7 @@ impl Endpoint {
         original: Value,
         guard: &mut CancelGuard<'_>,
         preserve_thinking: bool,
-    ) -> Result<reqwest::Response> {
+    ) -> Result<(reqwest::Response, Value)> {
         let available = OPTIONAL
             .iter()
             .filter(|group| {
@@ -605,6 +871,7 @@ impl Endpoint {
             .fold(0, |mask, group| mask | *group as u8);
         let mut omitted = 0;
         let mut diagnosed = 0;
+        let mut transient_effort_drop = false;
         let mut tried = Vec::new();
         loop {
             let mut reduced;
@@ -616,6 +883,15 @@ impl Endpoint {
                 for group in OPTIONAL.iter().filter(|g| omitted & **g as u8 != 0) {
                     for key in group.keys() {
                         fields.remove(*key);
+                    }
+                }
+                if omitted & OptionalFields::ReasoningBudget as u8 != 0 && self.max_tokens.is_none()
+                {
+                    if let Some(mt) = fields.get("max_tokens").and_then(Value::as_i64) {
+                        fields.insert(
+                            "max_tokens".into(),
+                            json!(self.max_tokens_with_reasoning_headroom(mt)),
+                        );
                     }
                 }
                 if let Some(capture) = &mut guard.capture {
@@ -630,17 +906,21 @@ impl Endpoint {
             guard.read_headers(&response);
             let code = response.status().as_u16();
             if code == 200 {
+                if diagnosed & OptionalFields::ReasoningBudget as u8 != 0 {
+                    self.reasoning_budget_tokens_rejected
+                        .store(true, Ordering::Relaxed);
+                }
                 if diagnosed & OptionalFields::Template as u8 != 0 {
                     self.template_kwargs_rejected.store(true, Ordering::Relaxed);
                 }
-                if diagnosed & OptionalFields::Effort as u8 != 0 {
+                if diagnosed & OptionalFields::Effort as u8 != 0 && !transient_effort_drop {
                     self.reasoning_effort_rejected
                         .store(true, Ordering::Relaxed);
                 }
                 if diagnosed & OptionalFields::NativeCapture as u8 != 0 {
                     self.native_capture_rejected.store(true, Ordering::Relaxed);
                 }
-                return Ok(response);
+                return Ok((response, payload.clone()));
             }
             let message = response.text().await.unwrap_or_default();
             let err = || anyhow!("HTTP {code}: {}", trunc(&message, 300));
@@ -648,6 +928,22 @@ impl Endpoint {
                 return Err(err());
             }
             tried.push(omitted);
+            if is_effort_value_or_conflict_error(&message) {
+                // Backend rejected a specific effort value (e.g. Qwen4 rejecting "medium")
+                // or a thinking conflict; drop reasoning_effort first without poisoning
+                // valid efforts for subsequent calls.
+                let mut transient_mask = 0u8;
+                if available & OptionalFields::Effort as u8 != 0 {
+                    transient_mask |= OptionalFields::Effort as u8;
+                } else if available & OptionalFields::Template as u8 != 0 {
+                    transient_mask |= OptionalFields::Template as u8;
+                }
+                if transient_mask != 0 && !tried.contains(&(omitted | transient_mask)) {
+                    transient_effort_drop = true;
+                    omitted |= transient_mask;
+                    continue;
+                }
+            }
             let named = unsupported_fields(&message);
             if named & !available != 0 || named & omitted != 0 {
                 return Err(err());
@@ -679,6 +975,7 @@ impl Endpoint {
             || first.finish_reason != "length"
             || !first.content.trim().is_empty()
             || (first.reasoning_tokens == 0 && first.reasoning.is_empty())
+            || sent.get("reasoning_budget_tokens").is_some()
             || (self.caps.thinking_budget && (spec.enable_thinking || self.caps.reasoning_optional))
         {
             return None;
@@ -717,7 +1014,32 @@ impl Endpoint {
             commit.enable_thinking = false;
             commit.thinking_budget = None;
             commit.reasoning_effort = None;
-            return Some(self.build_payload(&commit));
+            commit.template_reasoning_effort = None;
+            let mut commit_payload = self.build_payload(&commit);
+            // A recovery commit pass must disable thinking cleanly even if --sampling-json
+            // set a thinking-enabling reasoning_effort (which crashes Qwen4 with HTTP 400).
+            if let Some(obj) = commit_payload.as_object_mut() {
+                if obj
+                    .get("reasoning_effort")
+                    .and_then(Value::as_str)
+                    .is_some_and(|e| !matches!(e, "none" | "off" | "minimal"))
+                {
+                    obj.remove("reasoning_effort");
+                }
+                if let Some(kw) = obj
+                    .get_mut("chat_template_kwargs")
+                    .and_then(Value::as_object_mut)
+                {
+                    if kw
+                        .get("reasoning_effort")
+                        .and_then(Value::as_str)
+                        .is_some_and(|e| e != "off")
+                    {
+                        kw.remove("reasoning_effort");
+                    }
+                }
+            }
+            return Some(commit_payload);
         } else {
             sent_max.saturating_mul(2).min(cap)
         };
@@ -779,16 +1101,16 @@ impl Endpoint {
         let payload = self.build_payload(spec);
         let _permit = self.sem.acquire().await.expect("semaphore");
         let started = Instant::now();
-        let mut first = self
-            .read_attempt(spec, slot, tl, stats, listener, payload.clone())
+        let (mut first, accepted_payload) = self
+            .read_attempt(spec, slot, tl, stats, listener, payload)
             .await;
         if first.reasoning_tokens > 0 || !first.reasoning.is_empty() {
             self.observed_reasoning.store(true, Ordering::Relaxed);
         }
         // A strict ballot is closed at its first terminal choice.
         if matches!(listener, Listener::Content(_)) {
-            if let Some(retry) = self.recovery_payload(spec, &payload, &first) {
-                let second = self
+            if let Some(retry) = self.recovery_payload(spec, &accepted_payload, &first) {
+                let (second, _) = self
                     .read_attempt(spec, slot, tl, stats, listener, retry)
                     .await;
                 first.latency_s = started.elapsed().as_secs_f64();
@@ -818,7 +1140,7 @@ impl Endpoint {
         stats: &Stats,
         listener: Listener<'_>,
         mut payload: Value,
-    ) -> CompletionResult {
+    ) -> (CompletionResult, Value) {
         let on_finish = match listener {
             Listener::Ballot(notify) => Some(notify),
             Listener::Content(_) => None,
@@ -836,6 +1158,8 @@ impl Endpoint {
                 "top_p",
                 "top_k",
                 "min_p",
+                "presence_penalty",
+                "repetition_penalty",
                 "seed",
                 "reasoning_effort",
                 "chat_template_kwargs",
@@ -863,15 +1187,22 @@ impl Endpoint {
         let preserve_thinking = on_finish.is_some()
             || spec.template_reasoning_effort.is_some()
             || self.deterministic_seed.is_some();
-        let resp = match self
-            .post_with_fallback(payload, &mut guard, preserve_thinking)
+        let (resp, sent) = match self
+            .post_with_fallback(payload.clone(), &mut guard, preserve_thinking)
             .await
         {
-            Ok(response) => response,
+            Ok(pair) => pair,
             Err(error) => {
-                return guard.finish(
-                    stats,
-                    CompletionResult::err(&spec.tag, error.to_string(), t0.elapsed().as_secs_f64()),
+                return (
+                    guard.finish(
+                        stats,
+                        CompletionResult::err(
+                            &spec.tag,
+                            error.to_string(),
+                            t0.elapsed().as_secs_f64(),
+                        ),
+                    ),
+                    payload,
                 )
             }
         };
@@ -884,9 +1215,16 @@ impl Endpoint {
             let v: Value = match resp.json().await {
                 Ok(v) => v,
                 Err(e) => {
-                    return guard.finish(
-                        stats,
-                        CompletionResult::err(&spec.tag, e.to_string(), t0.elapsed().as_secs_f64()),
+                    return (
+                        guard.finish(
+                            stats,
+                            CompletionResult::err(
+                                &spec.tag,
+                                e.to_string(),
+                                t0.elapsed().as_secs_f64(),
+                            ),
+                        ),
+                        sent,
                     )
                 }
             };
@@ -896,22 +1234,33 @@ impl Endpoint {
                     .stream_error
                     .clone()
                     .unwrap_or_else(|| "completion response has no choice".into());
-                return guard.finish(
-                    stats,
-                    CompletionResult::err(&spec.tag, err, t0.elapsed().as_secs_f64()),
+                return (
+                    guard.finish(
+                        stats,
+                        CompletionResult::err(&spec.tag, err, t0.elapsed().as_secs_f64()),
+                    ),
+                    sent,
                 );
             };
             if let Some(err) = guard.stream_error.clone() {
-                return guard.finish(
-                    stats,
-                    CompletionResult::err(&spec.tag, err, t0.elapsed().as_secs_f64()),
+                return (
+                    guard.finish(
+                        stats,
+                        CompletionResult::err(&spec.tag, err, t0.elapsed().as_secs_f64()),
+                    ),
+                    sent,
                 );
             }
             guard.finish_reason = ch["finish_reason"].as_str().map(str::to_owned);
             out.content = ch["message"]["content"].as_str().unwrap_or("").to_string();
             out.reasoning = ch["message"]["reasoning_content"]
                 .as_str()
-                .or_else(|| ch["message"]["reasoning"].as_str())
+                .filter(|s| !s.is_empty())
+                .or_else(|| {
+                    ch["message"]["reasoning"]
+                        .as_str()
+                        .filter(|s| !s.is_empty())
+                })
                 .unwrap_or("")
                 .to_string();
             out.finish_reason = ch["finish_reason"].as_str().unwrap_or("stop").to_string();
@@ -920,7 +1269,7 @@ impl Endpoint {
             }
             read_usage(&v, &mut out);
             out.latency_s = t0.elapsed().as_secs_f64();
-            return guard.finish(stats, out);
+            return (guard.finish(stats, out), sent);
         }
         // Some servers close immediately after the final data line. Feed a
         // delimiter at clean EOF so that line goes through the normal parser.
@@ -988,7 +1337,12 @@ impl Endpoint {
                     let r = d
                         .get("reasoning_content")
                         .and_then(|x| x.as_str())
-                        .or_else(|| d.get("reasoning").and_then(|x| x.as_str()))
+                        .filter(|s| !s.is_empty())
+                        .or_else(|| {
+                            d.get("reasoning")
+                                .and_then(|x| x.as_str())
+                                .filter(|s| !s.is_empty())
+                        })
                         .unwrap_or("");
                     if !c.is_empty() || !r.is_empty() {
                         guard.chunks += 1;
@@ -1042,7 +1396,7 @@ impl Endpoint {
             }
         }
         out.latency_s = t0.elapsed().as_secs_f64();
-        guard.finish(stats, out)
+        (guard.finish(stats, out), sent)
     }
 }
 
@@ -1103,7 +1457,8 @@ impl OutputCapture {
         }
         if let Some(reasoning) = message["reasoning_content"]
             .as_str()
-            .or_else(|| message["reasoning"].as_str())
+            .filter(|s| !s.is_empty())
+            .or_else(|| message["reasoning"].as_str().filter(|s| !s.is_empty()))
         {
             self.reasoning.push_str(reasoning);
         }

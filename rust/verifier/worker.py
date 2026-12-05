@@ -76,7 +76,12 @@ def op_exec(code: str, timeout_s: float) -> dict:
 def handle(req: dict) -> dict:
     op = req.get("op")
     if op == "ping":
-        return {"pong": True, "sandbox": sandbox_backend(), "pid": os.getpid()}
+        return {
+            "pong": True,
+            "sandbox": sandbox_backend(),
+            "pid": os.getpid(),
+            "pkg_hint": rf._SANDBOX_PKG_HINT,
+        }
     if op == "extract":
         return {"code": extract_python_code(req.get("content", ""))}
     if op == "exec":

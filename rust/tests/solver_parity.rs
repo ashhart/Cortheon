@@ -24,13 +24,11 @@ fn shared_aime_arms_match_upstream_python() {
 }
 
 #[test]
-#[ignore = "the Rust solver implements Cortheon 2.3.1; upstream uses ReasonForge v5"]
 fn reasonforge_v5_solver_parity() {
     compare_with_python("solver_parity.py", &[]);
 }
 
 #[test]
-#[ignore = "includes the ReasonForge arms whose strategy changed in v5"]
 fn reasonforge_v5_all_aime_arms_parity() {
     compare_with_python("upstream_parity.py", &["--all-arms"]);
 }

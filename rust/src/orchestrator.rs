@@ -1,11 +1,18 @@
-//! The orchestration hot path: Rust port of reason_forge.solve_reasoning
-//! (Wave 1 streaming early-abort, conditional Wave 2 falsifiers, conditional Wave 3,
-//! weighted adjudication with order-swapped pairwise judge, fallback extraction)
-//! plus the compute-matched majority-vote baseline (maj@N prose voting).
+//! The orchestration hot path: Rust port of ReasonForge v5 (`flash_forge/reason_forge.py`:
+//! Stage-1A Fast Pair + zero-anchoring Executable TIR Self-Repair, conditional Stage-1B
+//! streaming early-abort, conditional Stage-2 unanchored falsifiers, conditional Stage-3
+//! 50-digit numeric/deep-proof recovery, and conditional Stage-4 1-call Executable
+//! Verification Arbiter) plus the compute-matched majority-vote baseline (`maj@N`).
 
 use crate::client::{trunc, CallSpec, CompletionResult, Endpoint, Stats};
-use crate::consensus::{branch_weight, cluster, equiv, format_ok, Outcome};
-use crate::prompts::{self, Role, SkillPack, SHARED_SYS};
+use crate::consensus::{
+    branch_weight, cluster, equiv, format_ok, format_rejection_reason, is_suspect_empty_zero,
+    looks_like_concise_answer, non_anchoring_error_hint, sanitize_sandbox_diag, Outcome,
+};
+use crate::prompts::{
+    self, Role, SkillPack, MATH_SYS, W2_NUMERIC_Z3_CARD, W2_UNANCHORED_REREAD_CARD,
+    W3_ANALYTICAL_DEEP_A_CARD, W3_ANALYTICAL_DEEP_B_CARD, W3_NUMERIC_EXACT_CARD,
+};
 use crate::timeline::Timeline;
 use crate::verifier::VerifierPool;
 use anyhow::{Context, Result};
@@ -13,6 +20,8 @@ use futures::future::{BoxFuture, Fuse, FusedFuture, FutureExt, Shared};
 use futures::StreamExt;
 use regex::Regex;
 use serde_json::{json, Value};
+use std::collections::HashSet;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 use tokio::sync::mpsc;
@@ -25,8 +34,10 @@ pub struct Ctx {
     pub exec_pool: VerifierPool,
     /// cheap ops: code extraction, prose answers, SymPy equivalence
     pub light_pool: VerifierPool,
+    pub sandbox_pkg_hint: String,
     pub sandbox_timeout_s: f64,
     pub agree: usize,
+    pub max_pal_repairs: usize,
     pub speculative: bool,
     pub serial_attempts: bool,
     pub stats: Stats,
@@ -46,6 +57,8 @@ pub struct Trace {
     pub early_aborted: bool,
     pub verified: bool,
     pub spec_hits: usize,
+    pub cancelled_calls: i64,
+    pub usage_complete: bool,
 }
 
 impl Ctx {
@@ -185,35 +198,199 @@ pub(crate) fn mk_outcome(
     }
 }
 
-async fn run_w1_slot(
-    ctx: Arc<Ctx>,
-    tl: Timeline,
-    idx: usize,
-    role: Role,
-    spec: CallSpec,
-) -> Result<(usize, Outcome, bool, f64)> {
-    let start = Instant::now();
-    let ep = ctx.ep(idx);
-    let slot = format!("w1_{}", role.name);
+fn is_valid_pal(problem: &str, o: &Outcome) -> bool {
+    o.kind == "pal"
+        && o.exec_ok == Some(true)
+        && o.error.is_empty()
+        && !o.norm_answer.is_empty()
+        && format_ok(problem, &o.norm_answer)
+}
+
+fn is_valid_any(problem: &str, o: &Outcome) -> bool {
+    if o.norm_answer.is_empty() || !format_ok(problem, &o.norm_answer) {
+        return false;
+    }
+    if o.kind == "pal" {
+        is_valid_pal(problem, o)
+    } else {
+        o.error.is_empty()
+    }
+}
+
+fn is_unanchored_w2(name: &str) -> bool {
+    matches!(name, "falsifier_reread" | "falsifier_numeric_z3")
+}
+
+async fn complete_with_speculation(
+    ctx: &Arc<Ctx>,
+    tl: &Timeline,
+    ep: &Arc<Endpoint>,
+    spec: &CallSpec,
+    slot: &str,
+    timeout: f64,
+    allow_speculative: bool,
+) -> (CompletionResult, Option<Candidate>) {
     let mut candidate = None;
-    let res = if ctx.speculative && role.kind == "pal" {
+    let res = if allow_speculative && ctx.speculative {
         let (tx, rx) = mpsc::unbounded_channel();
-        let completion = ep.complete(&spec, &slot, &tl, &ctx.stats, Some(tx));
+        let completion = ep.complete(spec, slot, tl, &ctx.stats, Some(tx));
         tokio::pin!(completion);
         // Both futures belong to the slot. Once completion wins, its listener
         // cannot publish a late candidate or start a job behind the final script.
         tokio::select! {
             result = &mut completion => result,
-            () = speculate(&ctx, &tl, &slot, rx, &mut candidate) => completion.await,
+            () = speculate(ctx, tl, slot, timeout, rx, &mut candidate) => completion.await,
         }
     } else {
-        ep.complete(&spec, &slot, &tl, &ctx.stats, None).await
+        ep.complete(spec, slot, tl, &ctx.stats, None).await
     };
-    let mut out = mk_outcome(&role.name, 1, &role.kind, &res, &ep.base_url);
-    let mut hit = false;
+    (res, candidate)
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn repair_pal_outcome_inplace(
+    ctx: &Arc<Ctx>,
+    tl: &Timeline,
+    ep: &Arc<Endpoint>,
+    shared_sys: &str,
+    problem: &str,
+    out: &mut Outcome,
+    base_tag: &str,
+    exec_timeout_s: f64,
+    max_repairs: usize,
+    seed: i64,
+) -> Result<usize> {
+    let mut spec_hits = 0usize;
+    for attempt in 1..=max_repairs {
+        if is_valid_pal(problem, out) {
+            break;
+        }
+        let mut diag_parts = Vec::new();
+        if !out.error.is_empty() {
+            diag_parts.push(format!(
+                "ERROR:\n{}",
+                sanitize_sandbox_diag(&out.error, 700)
+            ));
+        }
+        if !out.exec_stdout.trim().is_empty() {
+            diag_parts.push(format!(
+                "STDOUT:\n{}",
+                sanitize_sandbox_diag(&out.exec_stdout, 700)
+            ));
+        }
+        if !out.norm_answer.is_empty() {
+            let rej = format_rejection_reason(problem, &out.norm_answer);
+            if !rej.is_empty() {
+                diag_parts.push(format!("FORMAT/RANGE CHECK FAILED: {rej}"));
+            }
+        }
+        let diag_block = if diag_parts.is_empty() {
+            "Execution failed with no output.".to_owned()
+        } else {
+            diag_parts.join("\n\n")
+        };
+        let fix_user = if !out.code.is_empty() {
+            format!(
+                "PROBLEM:\n{}\n\nYOUR PREVIOUS PYTHON SCRIPT:\n```python\n{}\n```\n\nSANDBOX FEEDBACK:\n{}\n\nTASK: Fix the exact bug, missing import, timeout, or format/range error cleanly.\n- Environment: {}.\n- If the script timed out in slow symbolic `sympy.solve()` or huge loops, switch to fast 50-digit `mpmath`/`numpy` numerical solving (snap to exact integer/radical and verify residuals < 1e-20) or exact DP.\n- If STDOUT already printed intermediate numbers, use them to fix the final step cleanly.\n- Print `ANSWER: <exact_value>` on the LAST line of stdout. Output ONLY one complete fenced ```python``` block.",
+                problem.trim(),
+                trunc(&out.code, 2800),
+                diag_block,
+                ctx.sandbox_pkg_hint,
+            )
+        } else {
+            format!(
+                "PROBLEM:\n{}\n\nSANDBOX FEEDBACK: No fenced ```python``` code block was extracted from your previous reply.\nTASK: Write a concise (<70 lines) Python script ({}) computing and verifying the exact answer. Print `ANSWER: <exact_value>` on the LAST line of stdout. Output ONLY one fenced ```python``` block.",
+                problem.trim(),
+                ctx.sandbox_pkg_hint,
+            )
+        };
+        let fix_tb = if attempt == 1 { 450 } else { 650 };
+        let fix_tag = format!("{base_tag}_fix{attempt}");
+        let fix_spec = CallSpec {
+            messages: vec![
+                ("system".into(), shared_sys.into()),
+                ("user".into(), fix_user),
+            ],
+            tag: fix_tag.clone(),
+            max_tokens: fix_tb + 2000,
+            temperature: if attempt == 1 { 0.15 } else { 0.30 },
+            seed: Some(seed + 1000 * (attempt as i64)),
+            enable_thinking: true,
+            thinking_budget: Some(fix_tb),
+            reasoning_effort: None,
+            loop_guard: true,
+            ..Default::default()
+        };
+        let (fix_res, cand) =
+            complete_with_speculation(ctx, tl, ep, &fix_spec, &fix_tag, exec_timeout_s, true).await;
+        out.completion_tokens += fix_res.completion_tokens;
+        out.latency_s += fix_res.latency_s;
+        if !fix_res.ok() {
+            break;
+        }
+        let mut repaired = mk_outcome(&out.name, out.wave, "pal", &fix_res, &ep.base_url);
+        repaired.latency_s = out.latency_s;
+        repaired.completion_tokens = out.completion_tokens;
+        let hit = execute_pal(ctx, tl, &mut repaired, &fix_tag, exec_timeout_s, cand).await?;
+        spec_hits += usize::from(hit);
+        if is_valid_pal(problem, &repaired) || !repaired.code.is_empty() {
+            out.raw_content = repaired.raw_content;
+            out.reasoning = repaired.reasoning;
+            out.code = repaired.code;
+            out.exec_ok = repaired.exec_ok;
+            out.exec_stdout = repaired.exec_stdout;
+            out.exec_elapsed_s = repaired.exec_elapsed_s;
+            out.raw_answer = repaired.raw_answer;
+            out.norm_answer = repaired.norm_answer;
+            out.verified_constraints = repaired.verified_constraints;
+            out.error = repaired.error;
+        }
+    }
+    Ok(spec_hits)
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_slot(
+    ctx: Arc<Ctx>,
+    tl: Timeline,
+    idx: usize,
+    name: String,
+    kind: String,
+    wave: i32,
+    spec: CallSpec,
+    shared_sys: String,
+    problem: String,
+    exec_timeout_s: f64,
+    repairs: usize,
+) -> Result<(usize, Outcome, usize, f64)> {
+    let start = Instant::now();
+    let ep = ctx.ep(idx);
+    let slot = spec.tag.clone();
+    let is_pal = kind == "pal";
+    let (res, candidate) =
+        complete_with_speculation(&ctx, &tl, &ep, &spec, &slot, exec_timeout_s, is_pal).await;
+    let mut out = mk_outcome(&name, wave, &kind, &res, &ep.base_url);
+    let mut spec_hits = 0usize;
     if res.ok() {
-        if role.kind == "pal" {
-            hit = execute_pal(&ctx, &tl, &mut out, &slot, ctx.sandbox_timeout_s, candidate).await?;
+        if is_pal {
+            let hit = execute_pal(&ctx, &tl, &mut out, &slot, exec_timeout_s, candidate).await?;
+            spec_hits += usize::from(hit);
+            if repairs > 0 && !is_valid_pal(&problem, &out) {
+                let repair_seed = spec.seed.unwrap_or(0) + (idx as i64) + 1;
+                spec_hits += repair_pal_outcome_inplace(
+                    &ctx,
+                    &tl,
+                    &ep,
+                    &shared_sys,
+                    &problem,
+                    &mut out,
+                    &spec.tag,
+                    exec_timeout_s,
+                    repairs,
+                    repair_seed,
+                )
+                .await?;
+            }
         } else {
             let (raw, norm) = ctx.light_pool.prose(&res.content).await?;
             out.raw_answer = raw;
@@ -221,7 +398,7 @@ async fn run_w1_slot(
         }
     }
     let elapsed = start.elapsed().as_secs_f64().max(out.latency_s);
-    Ok((idx, out, hit, elapsed))
+    Ok((idx, out, spec_hits, elapsed))
 }
 
 fn round_seconds(s: f64) -> f64 {
@@ -230,7 +407,11 @@ fn round_seconds(s: f64) -> f64 {
 
 fn slot_done(tl: &Timeline, idx: usize, out: &Outcome, problem: &str, elapsed: f64) {
     let valid = !out.norm_answer.is_empty() && format_ok(problem, &out.norm_answer);
-    let ok = valid && out.error.is_empty() && (out.kind != "pal" || out.exec_ok == Some(true));
+    let ok = if out.kind == "pal" {
+        out.exec_ok == Some(true) && out.error.is_empty() && valid
+    } else {
+        out.error.is_empty() && valid
+    };
     let summary = if ok {
         if out.kind == "pal" {
             "PAL verified"
@@ -258,6 +439,7 @@ async fn speculate(
     ctx: &Ctx,
     tl: &Timeline,
     slot: &str,
+    timeout: f64,
     rx: mpsc::UnboundedReceiver<String>,
     candidate: &mut Option<Candidate>,
 ) {
@@ -299,7 +481,7 @@ async fn speculate(
                         tl.clone(),
                         format!("spec:{slot}"),
                         code.clone(),
-                        ctx.sandbox_timeout_s,
+                        timeout,
                     );
                     running = execution.clone().fuse();
                     *candidate = Some(Candidate { code, execution });
@@ -333,6 +515,20 @@ fn spec_for(
     }
 }
 
+fn dedup_nonempty(items: impl IntoIterator<Item = String>, limit: usize) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for item in items {
+        if !item.is_empty() && seen.insert(item.clone()) {
+            out.push(item);
+            if out.len() >= limit {
+                break;
+            }
+        }
+    }
+    out
+}
+
 async fn batch(
     ctx: &Arc<Ctx>,
     tl: &Timeline,
@@ -357,7 +553,7 @@ async fn batch(
     }
 }
 
-/// Port of reason_forge.solve_reasoning (memory disabled, as in the AIME ablation).
+/// Port of ReasonForge v5 `reason_forge.solve_reasoning` (memory disabled, as in AIME ablation).
 pub async fn solve_reasoning(
     ctx: Arc<Ctx>,
     tl: &Timeline,
@@ -367,91 +563,211 @@ pub async fn solve_reasoning(
     enable_wave2: bool,
 ) -> Result<Trace> {
     let start = Instant::now();
+    let base_cancelled = ctx.stats.cancelled_calls.load(Ordering::SeqCst);
     let mut trace = Trace::default();
-    let shared_sys = SHARED_SYS.to_string();
+    let shared_sys = prompts::reason_shared_sys(&ctx.sandbox_pkg_hint);
     let prefix = prompts::shared_user_prefix(&ctx.skills, problem);
     let roles = prompts::wave1_roles(&ctx.skills, n, deep)?;
 
     tl.progress(
         json!({"engine":"reason", "event":"start", "mode":"reason", "streams":roles.len()}),
     );
-    let mut set = JoinSet::new();
-    let mut ordered: Vec<Option<Outcome>> = vec![None; roles.len()];
-    for (i, role) in roles.iter().enumerate() {
-        let spec = spec_for(
+
+    let make_w1_spec = |role: &Role, extra_note: &str| {
+        let mut user = format!("{prefix}\n\nPROTOCOL ({}):\n{}", role.name, role.card);
+        if !extra_note.is_empty() {
+            user.push_str("\n\n");
+            user.push_str(extra_note);
+        }
+        spec_for(
             &shared_sys,
-            format!("{prefix}\n\nPROTOCOL ({}):\n{}", role.name, role.card),
+            user,
             format!("w1_{}", role.name),
             role.temp,
             role.seed,
             role.think,
             2000,
-        );
-        let attempt = run_w1_slot(ctx.clone(), tl.clone(), i, role.clone(), spec);
-        if ctx.serial_attempts {
-            // Capture every role for the matched deterministic comparison.
-            let (_, out, hit, elapsed) = attempt.await?;
+        )
+    };
+
+    let mut ordered: Vec<Option<Outcome>> = vec![None; roles.len()];
+    let pair_count = roles.len().min(2);
+
+    // Stage 1A: Fast Pair (pal_exact + pal_skeptic) -> instant 2-call exit on verified agreement!
+    if ctx.serial_attempts {
+        for (i, role) in roles.iter().enumerate() {
+            let spec = make_w1_spec(role, "");
+            let (_, out, hits, elapsed) = run_slot(
+                ctx.clone(),
+                tl.clone(),
+                i,
+                role.name.clone(),
+                role.kind.clone(),
+                1,
+                spec,
+                shared_sys.clone(),
+                problem.to_owned(),
+                ctx.sandbox_timeout_s,
+                ctx.max_pal_repairs,
+            )
+            .await?;
             slot_done(tl, i, &out, problem, elapsed);
-            trace.spec_hits += usize::from(hit);
+            trace.spec_hits += hits;
             ordered[i] = Some(out);
-        } else {
-            set.spawn(attempt);
         }
-    }
-    let mut pal_ok: Vec<Outcome> = vec![];
-    let collect: Result<()> = async {
-    while let Some(j) = set.join_next().await {
-        // Match asyncio.wait(FIRST_COMPLETED): consider every already-finished
-        // slot, in role order, before judging the batch or cancelling a straggler.
-        let mut completed = vec![j??];
-        while let Some(ready) = set.try_join_next() {
-            completed.push(ready??);
+    } else {
+        let mut set_1a = JoinSet::new();
+        for (i, role) in roles.iter().enumerate().take(pair_count) {
+            let spec = make_w1_spec(role, "");
+            set_1a.spawn(run_slot(
+                ctx.clone(),
+                tl.clone(),
+                i,
+                role.name.clone(),
+                role.kind.clone(),
+                1,
+                spec,
+                shared_sys.clone(),
+                problem.to_owned(),
+                ctx.sandbox_timeout_s,
+                ctx.max_pal_repairs,
+            ));
         }
-        completed.sort_by_key(|(idx, ..)| *idx);
-        for (idx, out, hit, elapsed) in completed {
-            slot_done(tl, idx, &out, problem, elapsed);
-            trace.spec_hits += usize::from(hit);
-            if out.kind == "pal"
-                && !out.norm_answer.is_empty()
-                && format_ok(problem, &out.norm_answer)
-            {
-                pal_ok.push(out.clone());
-            }
-            ordered[idx] = Some(out);
-        }
-        if !set.is_empty() && !pal_ok.is_empty() {
-            let refs: Vec<&Outcome> = pal_ok.iter().collect();
-            let cl = cluster(&ctx.light_pool, &refs).await?;
-            if let Some((top, members)) = cl.first() {
-                if members.len() >= ctx.agree {
-                    let mut ana_contradicts = false;
-                    for o in ordered.iter().flatten() {
-                        if o.kind == "analytical"
-                            && !o.norm_answer.is_empty()
-                            && !equiv(&ctx.light_pool, &o.norm_answer, top).await?
-                        {
-                            ana_contradicts = true;
-                        }
-                    }
-                    if !ana_contradicts || members.len() > ctx.agree {
-                        tl.emit("consensus", "", 0, top);
-                        trace.early_aborted = true;
-                        tl.progress(json!({
-                            "engine":"reason", "event":"early_abort", "cancelled":set.len(),
-                            "elapsed_s":round_seconds(start.elapsed().as_secs_f64()), "consensus_answer":top,
-                            "reason":format!("{}/{} PAL consensus", members.len(), roles.len()),
-                        }));
-                        break;
-                    }
+        let collect_1a: Result<()> = async {
+            while let Some(j) = set_1a.join_next().await {
+                let mut completed = vec![j??];
+                while let Some(ready) = set_1a.try_join_next() {
+                    completed.push(ready??);
+                }
+                completed.sort_by_key(|(idx, ..)| *idx);
+                for (idx, out, hits, elapsed) in completed {
+                    slot_done(tl, idx, &out, problem, elapsed);
+                    trace.spec_hits += hits;
+                    ordered[idx] = Some(out);
                 }
             }
+            Ok(())
+        }
+        .await;
+        set_1a.shutdown().await;
+        collect_1a?;
+
+        let valid_1a: Vec<&Outcome> = ordered[..pair_count]
+            .iter()
+            .flatten()
+            .filter(|o| is_valid_pal(problem, o))
+            .collect();
+        let clusters_1a = cluster(&ctx.light_pool, &valid_1a).await?;
+
+        if valid_1a.len() >= ctx.agree
+            && clusters_1a.len() == 1
+            && !is_suspect_empty_zero(problem, &clusters_1a[0].0)
+        {
+            let skipped = roles.len() - pair_count;
+            if skipped > 0 {
+                let top = &clusters_1a[0].0;
+                tl.emit("consensus", "", 0, top);
+                trace.early_aborted = true;
+                tl.progress(json!({
+                    "engine":"reason", "event":"early_abort", "cancelled":skipped,
+                    "elapsed_s":round_seconds(start.elapsed().as_secs_f64()),
+                    "consensus_answer":top,
+                    "reason":format!("{}/{} PAL consensus", valid_1a.len(), roles.len()),
+                }));
+            }
+        } else if roles.len() > pair_count {
+            // Stage 1B: Complete Wave-1 quartet (pal_alt_z3 + analytical in parallel)
+            // with non-anchoring sandbox crash classes and streaming early-abort.
+            let pitfalls = dedup_nonempty(
+                ordered[..pair_count]
+                    .iter()
+                    .flatten()
+                    .filter(|o| !is_valid_pal(problem, o) && !o.error.is_empty())
+                    .map(|o| non_anchoring_error_hint(&o.error)),
+                2,
+            );
+            let pal_note = if pitfalls.is_empty() {
+                String::new()
+            } else {
+                format!("[Sandbox pitfall to avoid: {}]", pitfalls.join("; "))
+            };
+            let mut set_1b = JoinSet::new();
+            for (i, role) in roles.iter().enumerate().skip(pair_count) {
+                let note = if role.kind == "pal" {
+                    pal_note.as_str()
+                } else {
+                    ""
+                };
+                let spec = make_w1_spec(role, note);
+                set_1b.spawn(run_slot(
+                    ctx.clone(),
+                    tl.clone(),
+                    i,
+                    role.name.clone(),
+                    role.kind.clone(),
+                    1,
+                    spec,
+                    shared_sys.clone(),
+                    problem.to_owned(),
+                    ctx.sandbox_timeout_s,
+                    ctx.max_pal_repairs,
+                ));
+            }
+            let mut pal_so_far: Vec<Outcome> = valid_1a.into_iter().cloned().collect();
+            let collect_1b: Result<()> = async {
+                while let Some(j) = set_1b.join_next().await {
+                    let mut completed = vec![j??];
+                    while let Some(ready) = set_1b.try_join_next() {
+                        completed.push(ready??);
+                    }
+                    completed.sort_by_key(|(idx, ..)| *idx);
+                    for (idx, out, hits, elapsed) in completed {
+                        slot_done(tl, idx, &out, problem, elapsed);
+                        trace.spec_hits += hits;
+                        if is_valid_pal(problem, &out) {
+                            pal_so_far.push(out.clone());
+                        }
+                        ordered[idx] = Some(out);
+                    }
+                    if !set_1b.is_empty() && !pal_so_far.is_empty() {
+                        let refs: Vec<&Outcome> = pal_so_far.iter().collect();
+                        let cl_now = cluster(&ctx.light_pool, &refs).await?;
+                        if cl_now.len() == 1
+                            && cl_now[0].1.len() >= ctx.agree
+                            && !is_suspect_empty_zero(problem, &cl_now[0].0)
+                        {
+                            let top = &cl_now[0].0;
+                            let mut ana_contradicts = false;
+                            for o in ordered.iter().flatten() {
+                                if o.kind == "analytical"
+                                    && is_valid_any(problem, o)
+                                    && !equiv(&ctx.light_pool, &o.norm_answer, top).await?
+                                {
+                                    ana_contradicts = true;
+                                }
+                            }
+                            if !ana_contradicts || cl_now[0].1.len() > ctx.agree {
+                                tl.emit("consensus", "", 0, top);
+                                trace.early_aborted = true;
+                                tl.progress(json!({
+                                    "engine":"reason", "event":"early_abort", "cancelled":set_1b.len(),
+                                    "elapsed_s":round_seconds(start.elapsed().as_secs_f64()),
+                                    "consensus_answer":top,
+                                    "reason":format!("{}/{} PAL consensus", cl_now[0].1.len(), roles.len()),
+                                }));
+                                break;
+                            }
+                        }
+                    }
+                }
+                Ok(())
+            }
+            .await;
+            set_1b.shutdown().await;
+            collect_1b?;
         }
     }
-    Ok(())
-    }.await;
-    // Close all in-flight request/verification spans before returning a result or error.
-    set.shutdown().await;
-    collect?;
+
     for (i, role) in roles.iter().enumerate() {
         trace.wave1.push(ordered[i].take().unwrap_or(Outcome {
             name: role.name.clone(),
@@ -465,23 +781,24 @@ pub async fn solve_reasoning(
     let valid_pal: Vec<&Outcome> = trace
         .wave1
         .iter()
-        .filter(|o| {
-            o.kind == "pal" && !o.norm_answer.is_empty() && format_ok(problem, &o.norm_answer)
-        })
+        .filter(|o| is_valid_pal(problem, o))
         .collect();
     let all_valid: Vec<&Outcome> = trace
         .wave1
         .iter()
-        .filter(|o| !o.norm_answer.is_empty() && format_ok(problem, &o.norm_answer))
+        .filter(|o| is_valid_any(problem, o))
         .collect();
     let pal_clusters = cluster(&ctx.light_pool, &valid_pal).await?;
     let all_clusters = cluster(&ctx.light_pool, &all_valid).await?;
     let mut need_wave2 = false;
+    let mut w2_mode = "";
     if valid_pal.is_empty() {
         need_wave2 = true;
+        w2_mode = "zero_pal";
         trace.wave2_reason = "All Wave-1 Python verification scripts failed or timed out".into();
     } else if pal_clusters.len() > 1 {
         need_wave2 = true;
+        w2_mode = "disagreement";
         let s: Vec<String> = pal_clusters
             .iter()
             .map(|(a, m)| format!("{a} ({})", m.len()))
@@ -490,26 +807,45 @@ pub async fn solve_reasoning(
     } else if valid_pal.len() == 1 {
         if all_clusters.len() != 1 || all_valid.len() < 2 {
             need_wave2 = true;
+            w2_mode = "single_pal";
             trace.wave2_reason =
                 "Only 1 PAL script succeeded without independent corroboration".into();
         }
     } else if pal_clusters.len() == 1 && all_clusters.len() > 1 && valid_pal.len() < 3 {
         need_wave2 = true;
+        w2_mode = "disagreement";
         trace.wave2_reason = format!(
             "PAL ({}) disagreed with analytical stream; running falsifier",
             pal_clusters[0].0
         );
+    } else if pal_clusters.len() == 1
+        && is_suspect_empty_zero(problem, &pal_clusters[0].0)
+        && !trace
+            .wave1
+            .iter()
+            .any(|o| o.kind == "analytical" && is_valid_any(problem, o) && o.norm_answer == "0")
+    {
+        need_wave2 = true;
+        w2_mode = "disagreement";
+        trace.wave2_reason =
+            "Suspect empty-search zero (0) without analytical confirmation; running falsifier"
+                .into();
     }
+
     for o in &trace.wave1 {
-        if !o.error.is_empty() {
+        if !o.error.is_empty() && o.error != "cancelled_early_consensus" {
             trace
                 .graveyard
                 .push(format!("[{}] FAILED: {}", o.name, trunc(&o.error, 240)));
         }
     }
 
+    // Stage 2: Streaming Wave-2 Falsifiers (1 Differential + 2 Strictly Unanchored)
     if need_wave2 && enable_wave2 {
         trace.wave2_triggered = true;
+        let w2_limit = if n <= 2 { 2 } else { 3 };
+        let w2_tb = if deep { 1150 } else { 900 };
+
         let mut conflict_lines = vec![];
         for (rep, members) in &all_clusters {
             let names: Vec<&str> = members
@@ -520,7 +856,7 @@ pub async fn solve_reasoning(
                 .iter()
                 .map(|&i| all_valid[i])
                 .find(|m| !m.code.is_empty())
-                .map(|m| trunc(&m.code, 700))
+                .map(|m| trunc(&m.code, 750))
                 .unwrap_or_default();
             conflict_lines.push(format!(
                 "Candidate Answer = {rep} (from: {})\n{}",
@@ -537,99 +873,249 @@ pub async fn solve_reasoning(
         } else {
             trace.graveyard.join("\n")
         };
-        let dossier = format!(
+        let diff_dossier = format!(
             "PROBLEM:\n{}\n\nWAVE-1 STATUS: {}\n\nCOMPETING CANDIDATES:\n{}\n\nGRAVEYARD (DO NOT REPEAT THESE BUGS):\n{gy}",
             problem.trim(),
             trace.wave2_reason,
-            if conflict_lines.is_empty() { "(none succeeded)".to_string() } else { conflict_lines.join("\n---\n") }
-        );
-        let tb = if deep { 1100 } else { 650 };
-        let w2 = [
-            ("falsifier_bruteforce", 0.25, 505),
-            ("falsifier_reread", 0.45, 606),
-            ("falsifier_z3_sympy", 0.40, 707),
-        ];
-        let mut specs = vec![];
-        for (name, temp, seed) in w2 {
-            let card = ctx.skills.card(name)?;
-            specs.push(spec_for(
-                &shared_sys,
-                format!("{dossier}\n\nPROTOCOL ({name}):\n{card}"),
-                format!("w2_{name}"),
-                temp,
-                seed,
-                tb,
-                2200,
-            ));
-        }
-        tl.progress(json!({"engine":"reason", "event":"wave2_start", "reason":trace.wave2_reason, "streams":specs.len()}));
-        let wave_start = Instant::now();
-        let results = batch(&ctx, tl, specs).await;
-        let mut jobs = vec![];
-        for ((name, _, _), (res, ep)) in w2.iter().zip(results.iter()) {
-            let o = mk_outcome(name, 2, "pal", res, ep);
-            if res.ok() {
-                jobs.push(trace.wave2.len());
+            if conflict_lines.is_empty() {
+                "(none succeeded)".to_string()
+            } else {
+                conflict_lines.join("\n---\n")
             }
+        );
+
+        let non_anchor_hints = dedup_nonempty(
+            trace
+                .wave1
+                .iter()
+                .filter(|o| !o.error.is_empty() && o.error != "cancelled_early_consensus")
+                .map(|o| non_anchoring_error_hint(&o.error)),
+            2,
+        );
+        let clean_pitfall_note = if non_anchor_hints.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "\n\n[Sandbox pitfalls to avoid: {}]",
+                non_anchor_hints.join(" | ")
+            )
+        };
+
+        let bf_card = ctx.skills.card("falsifier_bruteforce")?;
+        let mut w2_role_specs = vec![
+            (
+                "falsifier_bruteforce",
+                "pal",
+                spec_for(
+                    &shared_sys,
+                    format!("{diff_dossier}\n\nPROTOCOL (falsifier_bruteforce):\n{bf_card}"),
+                    "w2_falsifier_bruteforce".into(),
+                    0.25,
+                    505,
+                    w2_tb,
+                    2200,
+                ),
+            ),
+            (
+                "falsifier_reread",
+                "pal",
+                spec_for(
+                    &shared_sys,
+                    format!(
+                        "{prefix}{clean_pitfall_note}\n\nPROTOCOL (falsifier_reread):\n{W2_UNANCHORED_REREAD_CARD}"
+                    ),
+                    "w2_falsifier_reread".into(),
+                    0.45,
+                    606,
+                    w2_tb,
+                    2200,
+                ),
+            ),
+            (
+                "falsifier_numeric_z3",
+                "pal",
+                spec_for(
+                    &shared_sys,
+                    format!(
+                        "{prefix}{clean_pitfall_note}\n\nPROTOCOL (falsifier_numeric_z3):\n{W2_NUMERIC_Z3_CARD}"
+                    ),
+                    "w2_falsifier_numeric_z3".into(),
+                    0.40,
+                    707,
+                    w2_tb,
+                    2200,
+                ),
+            ),
+        ];
+        w2_role_specs.truncate(w2_limit);
+
+        tl.progress(json!({
+            "engine":"reason", "event":"wave2_start",
+            "reason":trace.wave2_reason, "streams":w2_role_specs.len(),
+        }));
+
+        let w2_timeout = ctx.sandbox_timeout_s + 4.0;
+        let mut w2_ordered: Vec<Option<Outcome>> = vec![None; w2_role_specs.len()];
+        let w1_single_ans = valid_pal.first().map(|o| o.norm_answer.clone());
+        let w1_ana_answers: Vec<String> = trace
+            .wave1
+            .iter()
+            .filter(|o| o.kind == "analytical" && is_valid_any(problem, o))
+            .map(|o| o.norm_answer.clone())
+            .collect();
+
+        if ctx.serial_attempts {
+            for (idx, (name, kind, spec)) in w2_role_specs.into_iter().enumerate() {
+                let (_, out, hits, elapsed) = run_slot(
+                    ctx.clone(),
+                    tl.clone(),
+                    idx,
+                    name.into(),
+                    kind.into(),
+                    2,
+                    spec,
+                    shared_sys.clone(),
+                    problem.to_owned(),
+                    w2_timeout,
+                    ctx.max_pal_repairs,
+                )
+                .await?;
+                if !out.error.is_empty() {
+                    trace.graveyard.push(format!(
+                        "[{}] FAILED: {}",
+                        out.name,
+                        trunc(&out.error, 240)
+                    ));
+                }
+                slot_done(tl, idx, &out, problem, elapsed);
+                trace.spec_hits += hits;
+                w2_ordered[idx] = Some(out);
+            }
+        } else {
+            let total_w2 = w2_role_specs.len();
+            let mut set_w2 = JoinSet::new();
+            for (idx, (name, kind, spec)) in w2_role_specs.into_iter().enumerate() {
+                set_w2.spawn(run_slot(
+                    ctx.clone(),
+                    tl.clone(),
+                    idx,
+                    name.into(),
+                    kind.into(),
+                    2,
+                    spec,
+                    shared_sys.clone(),
+                    problem.to_owned(),
+                    w2_timeout,
+                    ctx.max_pal_repairs,
+                ));
+            }
+            let mut w2_valid_pals: Vec<Outcome> = vec![];
+            let collect_w2: Result<()> = async {
+                while let Some(j) = set_w2.join_next().await {
+                    let mut completed = vec![j??];
+                    while let Some(ready) = set_w2.try_join_next() {
+                        completed.push(ready??);
+                    }
+                    completed.sort_by_key(|(idx, ..)| *idx);
+                    for (idx, out, hits, elapsed) in completed {
+                        if !out.error.is_empty() {
+                            trace.graveyard.push(format!(
+                                "[{}] FAILED: {}",
+                                out.name,
+                                trunc(&out.error, 240)
+                            ));
+                        }
+                        slot_done(tl, idx, &out, problem, elapsed);
+                        trace.spec_hits += hits;
+                        if is_valid_pal(problem, &out) {
+                            w2_valid_pals.push(out.clone());
+                        }
+                        w2_ordered[idx] = Some(out);
+                    }
+                    if set_w2.is_empty() || w2_valid_pals.is_empty() {
+                        continue;
+                    }
+                    let refs: Vec<&Outcome> = w2_valid_pals.iter().collect();
+                    let w2_cl = cluster(&ctx.light_pool, &refs).await?;
+                    let mut abort_info: Option<(String, String)> = None;
+                    if let Some((top, members)) = w2_cl.first() {
+                        if members.len() >= 2 {
+                            abort_info =
+                                Some((top.clone(), format!("2/{total_w2} Wave-2 PAL consensus")));
+                        } else if w2_mode == "single_pal" && w2_cl.len() == 1 {
+                            if let Some(ref w1_ans) = w1_single_ans {
+                                let mut unanchored_match = false;
+                                for p in &w2_valid_pals {
+                                    if is_unanchored_w2(&p.name)
+                                        && equiv(&ctx.light_pool, &p.norm_answer, w1_ans).await?
+                                    {
+                                        unanchored_match = true;
+                                        break;
+                                    }
+                                }
+                                if unanchored_match {
+                                    let mut ana_contradicts = false;
+                                    for a in &w1_ana_answers {
+                                        if !equiv(&ctx.light_pool, a, w1_ans).await? {
+                                            ana_contradicts = true;
+                                            break;
+                                        }
+                                    }
+                                    if !ana_contradicts {
+                                        abort_info = Some((
+                                            w1_ans.clone(),
+                                            "2 independent unanchored PALs agreed in Wave 2".into(),
+                                        ));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if let Some((ans, reason)) = abort_info {
+                        tl.emit("consensus", "", 0, &ans);
+                        trace.early_aborted = true;
+                        tl.progress(json!({
+                            "engine":"reason", "event":"early_abort", "cancelled":set_w2.len(),
+                            "elapsed_s":round_seconds(start.elapsed().as_secs_f64()),
+                            "consensus_answer":ans, "reason":reason,
+                        }));
+                        break;
+                    }
+                }
+                Ok(())
+            }
+            .await;
+            set_w2.shutdown().await;
+            collect_w2?;
+        }
+        for o in w2_ordered.into_iter().flatten() {
             trace.wave2.push(o);
         }
-        let t2 = ctx.sandbox_timeout_s + 4.0;
-        exec_many(&ctx, tl, &mut trace.wave2, &jobs, t2).await?;
-        let wave_elapsed = wave_start.elapsed().as_secs_f64();
-        for (idx, o) in trace.wave2.iter().enumerate() {
-            if !o.error.is_empty() {
-                trace
-                    .graveyard
-                    .push(format!("[{}] FAILED: {}", o.name, trunc(&o.error, 240)));
-            }
-            let elapsed = o.latency_s + o.exec_elapsed_s;
-            slot_done(
-                tl,
-                idx,
-                o,
-                problem,
-                if elapsed > 0.0 { elapsed } else { wave_elapsed },
-            );
-        }
-        let any_valid = trace.wave1.iter().chain(trace.wave2.iter()).any(|o| {
-            o.kind == "pal"
-                && o.exec_ok == Some(true)
-                && !o.norm_answer.is_empty()
-                && format_ok(problem, &o.norm_answer)
-        });
-        if !any_valid {
-            wave3(&ctx, tl, &mut trace, problem, &shared_sys).await?;
+
+        // Stage 3: Streaming Wave 3 (ONLY when 0 valid PALs across BOTH Wave 1 & Wave 2)
+        let any_valid_pal = trace
+            .wave1
+            .iter()
+            .chain(trace.wave2.iter())
+            .any(|o| is_valid_pal(problem, o));
+        if !any_valid_pal {
+            wave3(&ctx, tl, &mut trace, problem, &shared_sys, deep, start).await?;
         }
     }
 
-    adjudicate(&ctx, tl, &mut trace, problem, need_wave2, enable_wave2).await?;
-    tl.progress(json!({
-        "engine":"reason", "event":"done", "elapsed_s":round_seconds(start.elapsed().as_secs_f64()),
-        "verified":trace.verified, "summary":format!("{} -> {}", trace.consensus_type, trace.final_answer),
-    }));
+    adjudicate(
+        &ctx,
+        tl,
+        &mut trace,
+        problem,
+        &shared_sys,
+        need_wave2,
+        enable_wave2,
+        base_cancelled,
+        start,
+    )
+    .await?;
     Ok(trace)
-}
-
-async fn exec_many(
-    ctx: &Arc<Ctx>,
-    tl: &Timeline,
-    outs: &mut [Outcome],
-    jobs: &[usize],
-    timeout: f64,
-) -> Result<()> {
-    let futs = jobs.iter().map(|&i| {
-        let mut o = outs[i].clone();
-        let (ctx, tl) = (ctx.clone(), tl.clone());
-        async move {
-            let slot = format!("w{}_{}", o.wave, o.name);
-            execute_pal(&ctx, &tl, &mut o, &slot, timeout, None).await?;
-            Ok::<_, anyhow::Error>((i, o))
-        }
-    });
-    for (i, o) in futures::future::try_join_all(futs).await? {
-        outs[i] = o;
-    }
-    Ok(())
 }
 
 async fn wave3(
@@ -638,155 +1124,286 @@ async fn wave3(
     trace: &mut Trace,
     problem: &str,
     shared_sys: &str,
+    deep: bool,
+    start: Instant,
 ) -> Result<()> {
-    // Python scans reversed(wave2 + wave1), preferring the last Wave-1 script.
-    let closest = trace
-        .wave1
-        .iter()
-        .rev()
-        .chain(trace.wave2.iter().rev())
-        .find(|o| o.kind == "pal" && !o.code.is_empty())
-        .cloned();
-    let start = trace.graveyard.len().saturating_sub(6);
-    let dossier = format!(
-        "PROBLEM:\n{}\n\nCRITICAL: Wave-1 and Wave-2 Python scripts failed or produced format-invalid output.\nGRAVEYARD OF PRIOR ATTEMPTS:\n{}{}",
-        problem.trim(),
-        trace.graveyard[start..].join("\n"),
-        closest.map(|c| format!("\n\nCLOSEST SCRIPT (`{}`):\n```python\n{}\n```", c.name, trunc(&c.code, 2200))).unwrap_or_default()
+    let w3_tb_pal = if deep { 1200 } else { 1000 };
+    let w3_tb_deep = if deep { 2200 } else { 1800 };
+    let w3_pitfalls = dedup_nonempty(
+        trace
+            .wave1
+            .iter()
+            .chain(trace.wave2.iter())
+            .filter(|o| !o.error.is_empty() && o.error != "cancelled_early_consensus")
+            .map(|o| non_anchoring_error_hint(&o.error)),
+        3,
     );
-    let roles: [(&str, &str, &str, f64, i64, i64); 3] = [
-        ("w3_pal_z3_exact", "pal", "Write a SHORT (<55 lines), rock-solid `z3` (`z3.Optimize()` with `z3.Real`/`z3.Int`) OR `sympy` script directly modeling the equations/constraints (or clean coordinate/numerical verification snapped to exact answer). Print `ANSWER: <exact_value>` on the last line. Output ONLY one ```python``` block.", 0.20, 808, 1000),
-        ("w3_analytical_deep_a", "analytical", "Solve this problem completely from first principles with rigorous step-by-step mathematical proof (synthetic geometry, algebra, number theory, or combinatorics — do NOT write a broken script). Verify every step, symmetry factor, and arithmetic calculation twice. End with `ANSWER: <exact_value>`.", 0.25, 909, 1800),
-        ("w3_analytical_deep_b", "analytical", "Solve this problem independently via an ALTERNATIVE mathematical approach (e.g., coordinate/trigonometric/algebraic if the obvious route is synthetic, or vice versa). Double-check for off-by-2 symmetry or counting traps. End with `ANSWER: <exact_value>`.", 0.55, 1010, 1800),
+    let w3_pitfall_note = if w3_pitfalls.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "\n\n[Prior failure modes to avoid: {}]",
+            w3_pitfalls.join(" | ")
+        )
+    };
+    let w3_role_specs = vec![
+        (
+            "w3_pal_numeric_exact",
+            "pal",
+            spec_for(
+                shared_sys,
+                format!(
+                    "PROBLEM:\n{}{}\n\nPROTOCOL (w3_pal_numeric_exact):\n{}",
+                    problem.trim(),
+                    w3_pitfall_note,
+                    W3_NUMERIC_EXACT_CARD
+                ),
+                "w3_pal_numeric_exact".into(),
+                0.20,
+                808,
+                w3_tb_pal,
+                2400,
+            ),
+        ),
+        (
+            "w3_analytical_deep_a",
+            "analytical",
+            CallSpec {
+                messages: vec![
+                    ("system".into(), MATH_SYS.into()),
+                    (
+                        "user".into(),
+                        format!(
+                            "PROBLEM:\n{}\n\nPROTOCOL (w3_analytical_deep_a):\n{}",
+                            problem.trim(),
+                            W3_ANALYTICAL_DEEP_A_CARD
+                        ),
+                    ),
+                ],
+                tag: "w3_analytical_deep_a".into(),
+                max_tokens: 4096,
+                temperature: 0.20,
+                seed: Some(909),
+                enable_thinking: true,
+                thinking_budget: Some(w3_tb_deep),
+                loop_guard: true,
+                ..Default::default()
+            },
+        ),
+        (
+            "w3_analytical_deep_b",
+            "analytical",
+            CallSpec {
+                messages: vec![
+                    ("system".into(), MATH_SYS.into()),
+                    (
+                        "user".into(),
+                        format!(
+                            "PROBLEM:\n{}\n\nPROTOCOL (w3_analytical_deep_b):\n{}",
+                            problem.trim(),
+                            W3_ANALYTICAL_DEEP_B_CARD
+                        ),
+                    ),
+                ],
+                tag: "w3_analytical_deep_b".into(),
+                max_tokens: 4096,
+                temperature: 0.55,
+                seed: Some(1010),
+                enable_thinking: true,
+                thinking_budget: Some(w3_tb_deep),
+                loop_guard: true,
+                ..Default::default()
+            },
+        ),
     ];
-    let specs: Vec<CallSpec> = roles
-        .iter()
-        .map(|(name, kind, card, temp, seed, tb)| {
-            let sys = if *kind == "pal" {
-                shared_sys
-            } else {
-                "You are an IMO/Putnam gold-medalist mathematician. Be rigorous and exact."
-            };
-            let mut s = spec_for(
-                sys,
-                format!("{dossier}\n\nPROTOCOL ({name}):\n{card}"),
-                name.to_string(),
-                *temp,
-                *seed,
-                *tb,
-                2200,
-            );
-            if *kind == "analytical" {
-                s.max_tokens = 8192;
-            }
-            s
-        })
-        .collect();
-    let wave_start = Instant::now();
-    let first = trace.wave2.len();
-    let results = batch(ctx, tl, specs).await;
-    let mut jobs = vec![];
-    for ((name, kind, ..), (res, ep)) in roles.iter().zip(results.iter()) {
-        let mut o = mk_outcome(name, 3, kind, res, ep);
-        if res.ok() {
-            if *kind == "pal" {
-                jobs.push(trace.wave2.len());
-            } else {
-                let (raw, norm) = ctx.light_pool.prose(&res.content).await?;
-                o.raw_answer = raw;
-                o.norm_answer = norm;
-            }
+
+    let w3_timeout = ctx.sandbox_timeout_s + 6.0;
+    let w3_pal_repairs = if ctx.max_pal_repairs > 0 {
+        ctx.max_pal_repairs.max(2)
+    } else {
+        0
+    };
+    let mut w3_ordered: Vec<Option<Outcome>> = vec![None; w3_role_specs.len()];
+
+    if ctx.serial_attempts {
+        for (idx, (name, kind, spec)) in w3_role_specs.into_iter().enumerate() {
+            let repairs = if kind == "pal" { w3_pal_repairs } else { 0 };
+            let (_, out, hits, elapsed) = run_slot(
+                ctx.clone(),
+                tl.clone(),
+                idx,
+                name.into(),
+                kind.into(),
+                3,
+                spec,
+                shared_sys.to_owned(),
+                problem.to_owned(),
+                w3_timeout,
+                repairs,
+            )
+            .await?;
+            slot_done(tl, idx, &out, problem, elapsed);
+            trace.spec_hits += hits;
+            w3_ordered[idx] = Some(out);
         }
-        trace.wave2.push(o);
+    } else {
+        let mut set_w3 = JoinSet::new();
+        for (idx, (name, kind, spec)) in w3_role_specs.into_iter().enumerate() {
+            let repairs = if kind == "pal" { w3_pal_repairs } else { 0 };
+            set_w3.spawn(run_slot(
+                ctx.clone(),
+                tl.clone(),
+                idx,
+                name.into(),
+                kind.into(),
+                3,
+                spec,
+                shared_sys.to_owned(),
+                problem.to_owned(),
+                w3_timeout,
+                repairs,
+            ));
+        }
+        let mut w3_done_valid: Vec<Outcome> = vec![];
+        let collect_w3: Result<()> = async {
+            while let Some(j) = set_w3.join_next().await {
+                let mut completed = vec![j??];
+                while let Some(ready) = set_w3.try_join_next() {
+                    completed.push(ready??);
+                }
+                completed.sort_by_key(|(idx, ..)| *idx);
+                for (idx, out, hits, elapsed) in completed {
+                    slot_done(tl, idx, &out, problem, elapsed);
+                    trace.spec_hits += hits;
+                    if is_valid_any(problem, &out) {
+                        w3_done_valid.push(out.clone());
+                    }
+                    w3_ordered[idx] = Some(out);
+                }
+                if !set_w3.is_empty() && w3_done_valid.len() >= 2 {
+                    let refs: Vec<&Outcome> = w3_done_valid.iter().collect();
+                    let w3_cl = cluster(&ctx.light_pool, &refs).await?;
+                    if let Some((top, members)) = w3_cl.first() {
+                        if members.len() >= 2 {
+                            tl.emit("consensus", "", 0, top);
+                            trace.early_aborted = true;
+                            tl.progress(json!({
+                                "engine":"reason", "event":"early_abort", "cancelled":set_w3.len(),
+                                "elapsed_s":round_seconds(start.elapsed().as_secs_f64()),
+                                "consensus_answer":top, "reason":"2/3 Wave-3 consensus",
+                            }));
+                            break;
+                        }
+                    }
+                }
+            }
+            Ok(())
+        }
+        .await;
+        set_w3.shutdown().await;
+        collect_w3?;
     }
-    let t3 = ctx.sandbox_timeout_s + 6.0;
-    exec_many(ctx, tl, &mut trace.wave2, &jobs, t3).await?;
-    let wall = wave_start.elapsed().as_secs_f64();
-    for (idx, o) in trace.wave2[first..].iter().enumerate() {
-        let elapsed = o.latency_s + o.exec_elapsed_s;
-        slot_done(
-            tl,
-            idx,
-            o,
-            problem,
-            if elapsed > 0.0 { elapsed } else { wall },
-        );
+    for o in w3_ordered.into_iter().flatten() {
+        trace.wave2.push(o);
     }
     Ok(())
 }
 
-async fn pairwise_vote(ctx: &Arc<Ctx>, tl: &Timeline, p_ab: String, p_ba: String) -> String {
-    let sys = "You are a strict, impartial verifier. Compare Candidate A and Candidate B strictly against the problem specification and edge cases. Reply with only A or B.";
-    let mk = |p: String, tag: &str, idx: usize| CallSpec {
-        messages: vec![("system".into(), sys.into()), ("user".into(), p)],
-        tag: tag.into(),
-        max_tokens: if ctx.ep(idx).caps.structures && ctx.ep(idx).caps.is_tensorfold {
-            16
-        } else {
-            64
-        },
-        temperature: 0.0,
-        enable_thinking: false,
-        guided_choice: Some(vec!["A".into(), "B".into()]),
-        ..Default::default()
-    };
-    let r = batch(
-        ctx,
-        tl,
-        vec![
-            mk(p_ab, "reason_judge_ab", 0),
-            mk(p_ba, "reason_judge_ba", 1),
-        ],
-    )
-    .await;
-    let (ab, ba) = (&r[0].0, &r[1].0);
-    if !(ab.ok() && ba.ok()) {
-        return "TIE".into();
-    }
-    let vab = ab.content.trim();
-    let vba = match ba.content.trim() {
-        "A" => "B",
-        "B" => "A",
-        _ => "TIE",
-    };
-    if vab == vba && (vab == "A" || vab == "B") {
-        vab.to_string()
-    } else {
-        "TIE".into()
-    }
-}
+type ScoredCluster = (f64, usize, String, Vec<usize>);
 
-async fn adjudicate(
+async fn score_all(
     ctx: &Arc<Ctx>,
-    tl: &Timeline,
-    trace: &mut Trace,
+    trace: &Trace,
     problem: &str,
-    need_wave2: bool,
-    enable_wave2: bool,
-) -> Result<()> {
+) -> Result<(Vec<Outcome>, Vec<ScoredCluster>)> {
     let combined: Vec<Outcome> = trace
         .wave1
         .iter()
         .chain(trace.wave2.iter())
         .cloned()
         .collect();
-    let mut valid: Vec<&Outcome> = combined
+    let mut valid: Vec<Outcome> = combined
         .iter()
-        .filter(|o| !o.norm_answer.is_empty() && format_ok(problem, &o.norm_answer))
+        .filter(|o| is_valid_any(problem, o))
+        .cloned()
         .collect();
     if valid.is_empty() {
         valid = combined
             .iter()
-            .filter(|o| !o.norm_answer.is_empty())
+            .filter(|o| !o.norm_answer.is_empty() && looks_like_concise_answer(&o.norm_answer))
+            .cloned()
             .collect();
     }
-    let clusters = cluster(&ctx.light_pool, &valid).await?;
-    if clusters.is_empty() {
+    let refs: Vec<&Outcome> = valid.iter().collect();
+    let clusters = cluster(&ctx.light_pool, &refs).await?;
+    let mut scored: Vec<ScoredCluster> = clusters
+        .into_iter()
+        .map(|(rep, m)| {
+            let mut w: f64 = m.iter().map(|&i| branch_weight(&valid[i])).sum();
+            let pal_count = m
+                .iter()
+                .filter(|&&i| is_valid_pal(problem, &valid[i]))
+                .count();
+            let w2_pal = m
+                .iter()
+                .filter(|&&i| valid[i].wave == 2 && is_valid_pal(problem, &valid[i]))
+                .count();
+            let unanchored_pal = m
+                .iter()
+                .filter(|&&i| is_unanchored_w2(&valid[i].name) && is_valid_pal(problem, &valid[i]))
+                .count();
+            if w2_pal >= 2 {
+                w += 3.5;
+            }
+            if unanchored_pal >= 1 {
+                w += 0.35;
+            }
+            (w, pal_count, rep, m)
+        })
+        .collect();
+    scored.sort_by(|a, b| {
+        b.0.partial_cmp(&a.0)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then(b.1.cmp(&a.1))
+    });
+    Ok((valid, scored))
+}
+
+fn emit_done(tl: &Timeline, trace: &mut Trace, ctx: &Ctx, base_cancelled: i64, start: Instant) {
+    let cc = (ctx.stats.cancelled_calls.load(Ordering::SeqCst) - base_cancelled).max(0);
+    trace.cancelled_calls = cc;
+    trace.usage_complete = cc == 0;
+    tl.progress(json!({
+        "engine":"reason", "event":"done",
+        "elapsed_s":round_seconds(start.elapsed().as_secs_f64()),
+        "verified":trace.verified,
+        "cancelled_calls":trace.cancelled_calls,
+        "usage_complete":trace.usage_complete,
+        "summary":format!("{} -> {}", trace.consensus_type, trace.final_answer),
+    }));
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn adjudicate(
+    ctx: &Arc<Ctx>,
+    tl: &Timeline,
+    trace: &mut Trace,
+    problem: &str,
+    shared_sys: &str,
+    need_wave2: bool,
+    enable_wave2: bool,
+    base_cancelled: i64,
+    start: Instant,
+) -> Result<()> {
+    let (mut valid, mut scored) = score_all(ctx, trace, problem).await?;
+    if scored.is_empty() {
+        let combined: Vec<&Outcome> = trace.wave1.iter().chain(trace.wave2.iter()).collect();
         // Python len() counts Unicode characters and max() retains the first tie.
         let best = combined
             .iter()
             .rev()
-            .max_by_key(|o| o.raw_content.chars().count());
+            .max_by_key(|o| o.raw_content.chars().count())
+            .copied();
         let work = best
             .map(|b| trunc(&b.raw_content, 3500))
             .unwrap_or_default();
@@ -822,88 +1439,115 @@ async fn adjudicate(
             trace.consensus_type = "fallback_extract_failed".into();
         }
         trace.final_explanation = best.map(|out| out.raw_content.clone()).unwrap_or_default();
+        emit_done(tl, trace, ctx, base_cancelled, start);
         return Ok(());
     }
-    let mut scored: Vec<(f64, usize, String, Vec<usize>)> = clusters
-        .iter()
-        .map(|(rep, m)| {
-            let mut w: f64 = m.iter().map(|&i| branch_weight(valid[i])).sum();
-            let pal_count = m
-                .iter()
-                .filter(|&&i| valid[i].kind == "pal" && valid[i].exec_ok == Some(true))
-                .count();
-            let w2 = m
-                .iter()
-                .filter(|&&i| valid[i].wave == 2 && valid[i].exec_ok == Some(true))
-                .count();
-            if w2 >= 2 {
-                w += 3.5;
-            }
-            (w, pal_count, rep.clone(), m.clone())
-        })
-        .collect();
-    scored.sort_by(|a, b| {
-        b.0.partial_cmp(&a.0)
-            .unwrap_or(std::cmp::Ordering::Equal)
-            .then(b.1.cmp(&a.1))
-    });
+
     let (_, winner_pals, mut winner, mut members) = scored[0].clone();
-    let margin = if winner_pals <= 1 { 2.25 } else { 1.5 };
-    if scored.len() >= 2 && scored[0].0 - scored[1].0 <= margin {
+    let close_margin = if winner_pals <= 1 { 2.25 } else { 1.5 };
+
+    // Stage 4 (conditional, 1 SINGLE call): Executable Verification Arbiter on close ties!
+    if enable_wave2 && scored.len() >= 2 && (scored[0].0 - scored[1].0) <= close_margin {
         let (ans_a, mem_a) = (scored[0].2.clone(), scored[0].3.clone());
         let (ans_b, mem_b) = (scored[1].2.clone(), scored[1].3.clone());
-        let code_of = |m: &Vec<usize>| {
+        let code_of = |m: &[usize]| {
             trunc(
                 &m.iter()
-                    .map(|&i| valid[i])
+                    .map(|&i| &valid[i])
                     .find(|o| !o.code.is_empty())
                     .map(|o| o.code.clone())
                     .unwrap_or_else(|| valid[m[0]].raw_content.clone()),
-                2500,
+                2200,
             )
         };
-        let (ca, cb) = (code_of(&mem_a), code_of(&mem_b));
-        let q = "Which candidate faithfully models EVERY word and constraint of the problem with no bug? Reply A or B.";
-        let p_ab = format!("PROBLEM:\n{}\n\nCANDIDATE A (Answer: {ans_a}):\n{ca}\n\nCANDIDATE B (Answer: {ans_b}):\n{cb}\n\n{q}", problem.trim());
-        let p_ba = format!("PROBLEM:\n{}\n\nCANDIDATE A (Answer: {ans_b}):\n{cb}\n\nCANDIDATE B (Answer: {ans_a}):\n{ca}\n\n{q}", problem.trim());
-        let mut vote = pairwise_vote(ctx, tl, p_ab.clone(), p_ba).await;
-        let mut audit_failed = false;
-        if vote == "TIE" {
-            let spec = CallSpec {
-                messages: vec![
-                    ("system".into(), "Compare Candidate A and Candidate B line by line against every single clue/constraint in the problem. End with WINNER: A or WINNER: B.".into()),
-                    ("user".into(), p_ab),
-                ],
-                tag: "reason_judge_audit".into(),
-                max_tokens: 1400,
-                temperature: 0.0,
-                enable_thinking: true,
-                thinking_budget: Some(700),
-                loop_guard: true,
-                ..Default::default()
-            };
-            let a = ctx.endpoints[0]
-                .complete(&spec, "reason_judge_audit", tl, &ctx.stats, None)
-                .await;
-            if a.ok() {
-                let txt = a.content.to_uppercase();
-                if txt.contains("WINNER: B") {
-                    vote = "B".into();
-                } else if txt.contains("WINNER: A") {
-                    vote = "A".into();
+        let (code_a, code_b) = (code_of(&mem_a), code_of(&mem_b));
+        let arb_prompt = format!(
+            "PROBLEM:\n{}\n\nCANDIDATE A (Answer: {ans_a}):\n{code_a}\n\nCANDIDATE B (Answer: {ans_b}):\n{code_b}\n\nCompare Candidate A and Candidate B against EVERY word and constraint in the problem. Check for off-by-1, 2x symmetry/double-counting, or missed edge conditions. If verifiable computationally (exact Python or 50-digit `mpmath`/`numpy` — no `scipy`), output a short fenced ```python``` script printing `ANSWER: <exact_value>`; otherwise give a crisp derivation ending with `WINNER: A` or `WINNER: B` and `ANSWER: <exact_value>`.",
+            problem.trim()
+        );
+        let arb_spec = CallSpec {
+            messages: vec![
+                ("system".into(), shared_sys.into()),
+                ("user".into(), arb_prompt),
+            ],
+            tag: "reason_exec_arbiter".into(),
+            max_tokens: 3200,
+            temperature: 0.0,
+            seed: Some(909),
+            enable_thinking: true,
+            thinking_budget: Some(1200),
+            loop_guard: true,
+            ..Default::default()
+        };
+        let ep = ctx.ep(0);
+        let (arb_res, cand) = complete_with_speculation(
+            ctx,
+            tl,
+            &ep,
+            &arb_spec,
+            "reason_exec_arbiter",
+            ctx.sandbox_timeout_s,
+            true,
+        )
+        .await;
+        let mut arb_out = mk_outcome("reason_exec_arbiter", 3, "pal", &arb_res, &ep.base_url);
+        if arb_res.ok() {
+            let code_arb = ctx.light_pool.extract(&arb_res.content).await?;
+            if !code_arb.is_empty() {
+                let hit = execute_pal(
+                    ctx,
+                    tl,
+                    &mut arb_out,
+                    "reason_exec_arbiter",
+                    ctx.sandbox_timeout_s,
+                    cand,
+                )
+                .await?;
+                trace.spec_hits += usize::from(hit);
+                if ctx.max_pal_repairs > 0 && !is_valid_pal(problem, &arb_out) {
+                    trace.spec_hits += repair_pal_outcome_inplace(
+                        ctx,
+                        tl,
+                        &ep,
+                        shared_sys,
+                        problem,
+                        &mut arb_out,
+                        "reason_exec_arbiter",
+                        ctx.sandbox_timeout_s,
+                        ctx.max_pal_repairs,
+                        1909,
+                    )
+                    .await?;
                 }
             } else {
-                audit_failed = true;
+                arb_out.kind = "analytical".into();
+                let (raw_arb, norm_arb) = ctx.light_pool.prose(&arb_res.content).await?;
+                arb_out.raw_answer = raw_arb;
+                arb_out.norm_answer = norm_arb;
             }
         }
-        if vote == "B" {
+        let arb_valid = is_valid_any(problem, &arb_out);
+        let arb_pal = is_valid_pal(problem, &arb_out);
+        trace.wave2.push(arb_out);
+
+        if arb_valid {
+            (valid, scored) = score_all(ctx, trace, problem).await?;
+            let (_, _, w_ans, w_mem) = scored[0].clone();
+            winner = w_ans;
+            members = w_mem;
+            trace.consensus_type = if arb_pal {
+                "exec_arbiter_pal".into()
+            } else {
+                "exec_arbiter_proof".into()
+            };
+        } else if !arb_res.ok() {
+            trace.consensus_type = "exec_arbiter_failed_default_A".into();
+        } else if arb_res.content.to_uppercase().contains("WINNER: B") {
             winner = ans_b;
             members = mem_b;
-            trace.consensus_type = "pairwise_tiebreak_B".into();
-        } else if audit_failed {
-            trace.consensus_type = "pairwise_audit_failed_default_A".into();
+            trace.consensus_type = "exec_arbiter_B".into();
         } else {
-            trace.consensus_type = "pairwise_tiebreak_A".into();
+            trace.consensus_type = "exec_arbiter_A".into();
         }
     } else if trace.wave2_triggered {
         trace.consensus_type = format!("wave2_verified ({winner_pals} PAL)");
@@ -912,14 +1556,10 @@ async fn adjudicate(
     } else {
         trace.consensus_type = format!("wave1_consensus ({winner_pals} PAL)");
     }
-    trace.verified = members
-        .iter()
-        .any(|&i| valid[i].kind == "pal" && valid[i].exec_ok == Some(true));
+
+    trace.verified = members.iter().any(|&i| is_valid_pal(problem, &valid[i]));
     if trace.wave2_triggered {
-        let first_pal = trace
-            .wave1
-            .iter()
-            .find(|o| o.kind == "pal" && !o.norm_answer.is_empty());
+        let first_pal = trace.wave1.iter().find(|o| is_valid_pal(problem, o));
         trace.recovered_from_disagreement = match first_pal {
             Some(pal) => !equiv(&ctx.light_pool, &pal.norm_answer, &winner).await?,
             None => true,
@@ -928,7 +1568,7 @@ async fn adjudicate(
     let best = members
         .iter()
         .rev()
-        .map(|&i| valid[i])
+        .map(|&i| &valid[i])
         .max_by_key(|m| (m.wave, m.verified_constraints))
         .unwrap();
     trace.final_explanation = format!(
@@ -945,6 +1585,7 @@ async fn adjudicate(
         ));
     }
     trace.final_answer = winner;
+    emit_done(tl, trace, ctx, base_cancelled, start);
     Ok(())
 }
 
