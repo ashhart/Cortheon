@@ -77,6 +77,9 @@ enum Cmd {
         light_workers: usize,
         #[arg(long, default_value_t = 20.0)]
         sandbox_timeout: f64,
+        /// Inline zero-anchoring TIR self-repair turns per failed PAL script (ReasonForge v5 default: 1)
+        #[arg(long, default_value_t = 1)]
+        max_pal_repairs: usize,
         /// disable speculative verification of closed code blocks while a stream is still running
         #[arg(long)]
         no_speculative: bool,
@@ -207,9 +210,18 @@ async fn main() -> Result<()> {
             let items = load_aime2025(&dataset, 0, 0)?;
             let roles = prompts::wave1_roles(&skills, n, false)?;
             let mut out = vec![];
+            let shared_sys = prompts::reason_shared_sys(prompts::DEFAULT_SANDBOX_PKG_HINT);
             for it in &items {
                 let prefix = prompts::shared_user_prefix(&skills, &it.prompt);
-                let msgs: Vec<_> = roles.iter().map(|r| serde_json::json!({"system": prompts::SHARED_SYS, "user": format!("{prefix}\n\nPROTOCOL ({}):\n{}", r.name, r.card)})).collect();
+                let msgs: Vec<_> = roles
+                    .iter()
+                    .map(|r| {
+                        serde_json::json!({
+                            "system": shared_sys,
+                            "user": format!("{prefix}\n\nPROTOCOL ({}):\n{}", r.name, r.card)
+                        })
+                    })
+                    .collect();
                 out.push(serde_json::json!({"id": it.id, "prompt": it.prompt, "wave1": msgs}));
             }
             println!("{}", serde_json::to_string(&out)?);
@@ -237,6 +249,7 @@ async fn main() -> Result<()> {
             exec_workers,
             light_workers,
             sandbox_timeout,
+            max_pal_repairs,
             no_speculative,
             no_stream,
             deep,
@@ -294,6 +307,7 @@ async fn main() -> Result<()> {
                 light_workers,
                 sandbox_timeout_s: sandbox_timeout,
                 agree,
+                max_pal_repairs,
                 speculative: !no_speculative && !no_stream,
             };
             let out = output_path(&out)?;

@@ -315,6 +315,14 @@ impl VerifierPool {
         self.call(json!({"op": "ping"}), Duration::from_secs(10))
             .await
     }
+    pub async fn pkg_hint(&self) -> Result<String> {
+        let v = self.ping().await?;
+        Ok(v["pkg_hint"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .unwrap_or(crate::prompts::DEFAULT_SANDBOX_PKG_HINT)
+            .to_owned())
+    }
 }
 
 #[cfg(test)]

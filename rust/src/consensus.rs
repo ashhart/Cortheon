@@ -35,25 +35,202 @@ fn re(cell: &'static OnceLock<Regex>, pat: &str) -> &'static Regex {
 static INT_RE: OnceLock<Regex> = OnceLock::new();
 static RAT_RE: OnceLock<Regex> = OnceLock::new();
 static PFRAC_RE: OnceLock<Regex> = OnceLock::new();
-static INT_EXPECTED: OnceLock<Regex> = OnceLock::new();
+static INT_OR_POS_FRAC_RE: OnceLock<Regex> = OnceLock::new();
+static INT_EXPECTED_RE: OnceLock<Regex> = OnceLock::new();
+static COUNT_INT_RE: OnceLock<Regex> = OnceLock::new();
+static NON_INT_PROMPT_RE: OnceLock<Regex> = OnceLock::new();
+static MULTI_VALUE_PROMPT_RE: OnceLock<Regex> = OnceLock::new();
+static MULTI_NUM_GARBAGE_RE: OnceLock<Regex> = OnceLock::new();
+static INT_RANGE_RE: OnceLock<Regex> = OnceLock::new();
+static REMAINDER_MOD_RE: OnceLock<Regex> = OnceLock::new();
+static SANDBOX_PATH_RE: OnceLock<Regex> = OnceLock::new();
+static PY_EXC_RE: OnceLock<Regex> = OnceLock::new();
 
 pub fn is_int(s: &str) -> bool {
     re(&INT_RE, r"^-?\d+$").is_match(s)
 }
 
+pub fn looks_like_concise_answer(val: &str) -> bool {
+    let s = val.trim();
+    !s.is_empty()
+        && s.chars().count() <= 80
+        && !s.contains('?')
+        && s.split_whitespace().count() <= 6
+}
+
+fn py_repr_str(s: &str) -> String {
+    if s.contains('\'') && !s.contains('"') {
+        format!("\"{s}\"")
+    } else {
+        format!("'{}'", s.replace('\'', "\\'"))
+    }
+}
+
+pub fn extract_int_bounds(problem: &str) -> Option<(i128, i128)> {
+    let range_re = re(
+        &INT_RANGE_RE,
+        r"(?i)integer\s*(?:\(\s*(-?\d+)\s*(?:to|\.\.|-)\s*(-?\d+)\s*\)|from\s+(-?\d+)\s+to\s+(-?\d+)|between\s+(-?\d+)\s+and\s+(-?\d+))",
+    );
+    let rem_re = re(
+        &REMAINDER_MOD_RE,
+        r"(?is)remainder\s+when\b.{0,120}\bdivided\s+by\s+(\d+)",
+    );
+    let mut lo: Option<i128> = None;
+    let mut hi: Option<i128> = None;
+    for caps in range_re.captures_iter(problem) {
+        let vals: Vec<i128> = caps
+            .iter()
+            .skip(1)
+            .flatten()
+            .filter_map(|m| m.as_str().parse::<i128>().ok())
+            .collect();
+        if vals.len() == 2 && vals[0] <= vals[1] {
+            lo = Some(lo.map_or(vals[0], |cur| cur.max(vals[0])));
+            hi = Some(hi.map_or(vals[1], |cur| cur.min(vals[1])));
+        }
+    }
+    for caps in rem_re.captures_iter(problem) {
+        if let Some(Ok(m)) = caps.get(1).map(|m| m.as_str().parse::<i128>()) {
+            if m >= 2 {
+                lo = Some(lo.map_or(0, |cur| cur.max(0)));
+                hi = Some(hi.map_or(m - 1, |cur| cur.min(m - 1)));
+            }
+        }
+    }
+    match (lo, hi) {
+        (Some(a), Some(b)) if a <= b => Some((a, b)),
+        _ => None,
+    }
+}
+
+/// Port of reason_forge._format_rejection_reason.
+pub fn format_rejection_reason(problem: &str, norm_answer: &str) -> String {
+    if norm_answer.is_empty() {
+        return "empty answer".into();
+    }
+    let cleaned = norm_answer.trim();
+    if matches!(
+        cleaned.to_ascii_lowercase().as_str(),
+        "nan" | "inf" | "-inf" | "+inf" | "none" | "null"
+    ) {
+        return format!("invalid non-finite/null value {}", py_repr_str(cleaned));
+    }
+    if !looks_like_concise_answer(cleaned)
+        && !re(&INT_OR_POS_FRAC_RE, r"^-?\d+(?:/\d+)?$").is_match(cleaned)
+    {
+        return "output looks like rambling prose instead of a concise exact value".into();
+    }
+    let multi_garbage = re(
+        &MULTI_NUM_GARBAGE_RE,
+        r"^-?\d+(?:\.\d+)?(?:\s+-?\d+(?:\.\d+)?)+$",
+    );
+    let multi_prompt = re(
+        &MULTI_VALUE_PROMPT_RE,
+        r"(?i)(?:ordered\s+pair|tuple|list\s+of|comma[- ]separated|all\s+values\s+of|coordinates\s+of|two\s+numbers|space[- ]separated)",
+    );
+    if multi_garbage.is_match(cleaned) && !multi_prompt.is_match(problem) {
+        return format!(
+            "multi-number stdout dump {}; print a single exact value",
+            py_repr_str(cleaned)
+        );
+    }
+    let int_expected = re(
+        &INT_EXPECTED_RE,
+        r"(?is)(?:ANSWER\s*[:=]\s*<\s*int(?:eger)?\s*>|exact\s+integer|is\s+an\s+integer\b|integer\s+from\s+\d+\s+to\s+\d+|remainder\s+when\b.{0,120}\bdivided\s+by\s+\d+|greatest\s+(?:possible\s+)?(?:positive\s+)?integer|least\s+(?:possible\s+)?(?:positive\s+)?integer|smallest\s+(?:possible\s+)?(?:positive\s+)?integer|largest\s+(?:possible\s+)?(?:positive\s+)?integer|sum\s+of\s+all\s+(?:possible\s+)?(?:positive\s+)?integers|relatively\s+prime\s+positive\s+integers.{0,120}\b(?:find|compute|determine)\s+[a-z]\s*\+\s*[a-z]\b)",
+    );
+    let count_int = re(
+        &COUNT_INT_RE,
+        r"(?i)(?:\bfind\s+the\s+number\s+of\b|\bhow\s+many\b)",
+    );
+    let non_int = re(
+        &NON_INT_PROMPT_RE,
+        r"(?i)(?:\bprobability\b|\bexpected\b|\baverage\b|\bfraction\b|\brational\b|\bdecimal\b|\bratio\b|\bpercentage\b)",
+    );
+    let expects_int = int_expected.is_match(problem)
+        || (count_int.is_match(problem) && !non_int.is_match(problem));
+    if expects_int {
+        if !is_int(cleaned) {
+            return format!("expected an exact integer, got {}", py_repr_str(cleaned));
+        }
+        if let Some((lo, hi)) = extract_int_bounds(problem) {
+            if let Ok(v) = cleaned.parse::<i128>() {
+                if v < lo || v > hi {
+                    return format!("integer {v} is outside the required range [{lo}, {hi}]");
+                }
+            }
+        }
+    }
+    String::new()
+}
+
 /// Port of reason_forge._answer_satisfies_prompt_format.
 pub fn format_ok(problem: &str, norm: &str) -> bool {
-    if norm.is_empty() {
-        return false;
-    }
-    let r = re(
-        &INT_EXPECTED,
-        r"(?i)(?:ANSWER\s*[:=]\s*<\s*int(?:eger)?\s*>|exact\s+integer|is\s+an\s+integer\b|integer\s+from\s+\d+\s+to\s+\d+)",
+    format_rejection_reason(problem, norm).is_empty()
+}
+
+/// Port of reason_forge._is_suspect_empty_zero.
+pub fn is_suspect_empty_zero(problem: &str, ans: &str) -> bool {
+    let rem_re = re(
+        &REMAINDER_MOD_RE,
+        r"(?is)remainder\s+when\b.{0,120}\bdivided\s+by\s+(\d+)",
     );
-    if r.is_match(problem) {
-        return is_int(norm.trim());
+    ans == "0" && !rem_re.is_match(problem)
+}
+
+/// Port of reason_forge._sanitize_sandbox_diag.
+pub fn sanitize_sandbox_diag(text: &str, limit: usize) -> String {
+    if text.is_empty() {
+        return String::new();
     }
-    true
+    let path_re = re(
+        &SANDBOX_PATH_RE,
+        r#"(?:/Users/[^\s'"]+|/private/var/[^\s'"]+|/tmp/[^\s'"]+|/home/[^\s'"]+)"#,
+    );
+    let cleaned = path_re.replace_all(text.trim(), "<sandbox>");
+    let count = cleaned.chars().count();
+    if count > limit {
+        let start = cleaned
+            .char_indices()
+            .nth(count - limit)
+            .map_or(0, |(idx, _)| idx);
+        format!("...(truncated)...\n{}", &cleaned[start..])
+    } else {
+        cleaned.into_owned()
+    }
+}
+
+/// Port of reason_forge._non_anchoring_error_hint.
+pub fn non_anchoring_error_hint(err: &str) -> String {
+    let s = err.trim();
+    if s.is_empty() {
+        return String::new();
+    }
+    if s.starts_with("TIMEOUT") {
+        return "TIMEOUT (avoid slow brute-force loops or symbolic sympy.solve; use exact DP, Z3, or 50-digit mpmath/numpy)".into();
+    }
+    let tail = s
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .next_back()
+        .unwrap_or(s);
+    if tail.starts_with("AssertionError") {
+        return "AssertionError (constraint check failed)".into();
+    }
+    let exc_re = re(
+        &PY_EXC_RE,
+        r"^([A-Za-z_][A-Za-z0-9_]*(?:Error|Exception))\b",
+    );
+    if let Some(caps) = exc_re.captures(tail) {
+        return caps[1].to_owned();
+    }
+    if s.contains("no ANSWER line") {
+        return "Missing `ANSWER: <value>` stdout line".into();
+    }
+    if s.contains("No valid Python") {
+        return "Missing fenced ```python``` code block".into();
+    }
+    "Runtime/format failure".into()
 }
 
 /// Port of reason_forge._branch_weight.

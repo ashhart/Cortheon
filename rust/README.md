@@ -1,6 +1,6 @@
 # Rust ReasonForge CLI
 
-`cortheon-rs` runs the Cortheon 2.3.1 ReasonForge strategy and AIME voting from a standalone Tokio CLI. It streams completions from one or more OpenAI-compatible endpoints and assigns sample `i` to endpoint `i % endpoint_count`. Use endpoints that serve the same model. The ReasonForge arms read this checkout's prompt cards and reuse its Python answer extraction, symbolic equivalence checks and sandbox.
+`cortheon-rs` runs the Cortheon ReasonForge v5 strategy and AIME voting from a standalone Tokio CLI. It streams completions from one or more OpenAI-compatible endpoints and assigns sample `i` to endpoint `i % endpoint_count`. Use endpoints that serve the same model. The ReasonForge arms read this checkout's prompt cards and reuse its Python answer extraction, symbolic equivalence checks and sandbox.
 
 ## Build and test
 
@@ -14,13 +14,7 @@ cargo build --locked --release --manifest-path rust/Cargo.toml
 cargo test --locked --manifest-path rust/Cargo.toml -- --test-threads=1
 ```
 
-Required integration tests compare request bodies, predictions and grades against the current Python benchmark for four shared AIME arms (`vanilla_b1`, `maj4_prose`, `maj8_prose` and `pal_b1`). The voting and verifier tests also exercise early cancellation and script execution through the Python sandbox. [Sandbox documentation](../SECURITY.md)
-
-Upstream introduced ReasonForge v5 in Cortheon 2.4.0. The Rust solver still follows the 2.3.1 strategy. Two opt-in parity tests track the remaining differences against the checkout's Python solver, including its request payloads and progress events. Run both when working on v5 support. Differences currently cause these tests to fail.
-
-```sh
-cargo test --locked --manifest-path rust/Cargo.toml --test solver_parity reasonforge_v5 -- --ignored --test-threads=1
-```
+Required integration tests compare request bodies, progress events, predictions and grades against the current Python benchmark and ReasonForge v5 solver across all six official AIME arms (`vanilla_b1`, `maj4_prose`, `maj8_prose`, `pal_b1`, `cortheon_w1` and `cortheon_full`). The voting and verifier tests also exercise early cancellation, inline TIR self-repair and script execution through the Python sandbox. [Sandbox documentation](../SECURITY.md)
 
 CI also exercises the verifier worker from outside the checkout with the installed wheel. The Debian container checks the subprocess resource limits. A native Ubuntu job runs the same check with bubblewrap and verifies that the script has its own network namespace.
 
@@ -53,8 +47,8 @@ rust/target/release/cortheon-rs run --endpoints http://127.0.0.1:8080/v1 \
 | `vanilla_b1` | Generate one prose solution and grade the extracted answer. |
 | `maj4_prose`, `maj8_prose` | Use the four- or eight-sample seed and temperature schedule from the current Python benchmark. Rank by vote count, then by the lowest contributing sample temperature. |
 | `pal_b1` | Generate one `pal_exact` script and verify it with a 20-second sandbox budget. |
-| `cortheon_w1` | Run up to four Wave-1 roles. Check all results ready together before deciding whether to cancel outstanding work. |
-| `cortheon_full` | Follow Wave 1 with conditional falsification, recovery and adjudication. |
+| `cortheon_w1` | Run ReasonForge v5 Stage-1A Fast Pair (`pal_exact` + `pal_skeptic`) with inline zero-anchoring TIR self-repair, expanding to Stage 1B (`pal_alt_z3` + `analytical`) with streaming early-abort only if Stage 1A does not agree. |
+| `cortheon_full` | Follow Wave 1 with conditional streaming Wave-2 unanchored falsifiers, conditional Wave-3 numeric/deep recovery, and a conditional 1-call executable verification arbiter. |
 | `maj` | Collect `--n` prose samples. Widths 4 and 8 select the corresponding official schedule. |
 | `maj_early` | Cast 1–16 equally weighted AIME ballots. Cancel outstanding requests when the lead over the runner-up exceeds the number of outstanding ballots. A final tie returns no winner. |
 
@@ -62,7 +56,9 @@ rust/target/release/cortheon-rs run --endpoints http://127.0.0.1:8080/v1 \
 
 The single-sample and named majority controls use their specified widths even when mixed in one run. The Rust solver has four distinct Wave-1 roles and schedules all four with `--n 8`. Each row records its effective width in `samples`. The AIME comparison uses the benchmark defaults, including disabled episodic memory. [Python AIME runner](../bench/run_aime_ablation.py)
 
-For ordinary solver and baseline requests, the client uses the reported context length and reasoning capabilities to choose a token budget. It can retry after a backend rejects optional fields, or after a reasoning-only response reaches its length limit. The strict ballot arm, an explicit `--max-tokens` cap and deterministic runs suppress that extra generation. All endpoints in a fan-out must report the same selected model ID.
+For ordinary solver and baseline requests, the client uses the reported context length and reasoning capabilities to choose a token budget (including `llama.cpp` native `reasoning_budget_tokens` and Qwen4's `xhigh`/`high`/`low`/`off` effort set). It bypasses environment proxies for loopback endpoints, matches advertised model aliases, and can retry after a backend rejects optional fields or after a reasoning-only response reaches its length limit. The strict ballot arm, an explicit `--max-tokens` cap and deterministic runs suppress that extra generation. All endpoints in a fan-out must report the same selected model ID.
+
+For Qwen4 checkpoints (for example `Qwen/Qwen4-35B-A3B-FP8` on `vllm/vllm-openai:qwen4 --reasoning-parser qwen4`), `--sampling-json` also accepts `presence_penalty`, `repetition_penalty`, and `chat_template_kwargs` keys `reasoning_effort`, `enable_thinking`, and `preserve_thinking`. Internal thinking-off calls (fallback extraction and length-recovery commit passes) automatically omit conflicting thinking-on effort overrides. When running `maj_early` on hard AIME problems with Qwen4, pass `--max-tokens 8192` so low-effort thinking does not truncate at the 4096-token default.
 
 ## Output
 
