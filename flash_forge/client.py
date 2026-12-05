@@ -20,7 +20,12 @@ import httpx
 
 
 _REASONING_MODEL_ID_RE = re.compile(
-    r"(?:^|[^a-z0-9])(?:deepseek|ds\d|r1|qwq|qwen3|glm[-_]?5|nemotron|inkling|o[134](?:[-_]|$)|thinking|reasoner|gemma[-_]?4|bonsai)",
+    r"(?:^|[^a-z0-9])(?:deepseek|ds\d|r1|qwq|qwen3|qwen[-_]?4(?:[^a-z0-9]|$)|glm[-_]?5|nemotron|inkling|o[134](?:[-_]|$)|thinking|reasoner|gemma[-_]?4|bonsai)",
+    re.IGNORECASE,
+)
+
+_QWEN4_MODEL_ID_RE = re.compile(
+    r"(?:^|[^a-z0-9])qwen[-_]?4(?:[^a-z0-9]|$)",
     re.IGNORECASE,
 )
 
@@ -44,6 +49,11 @@ def _looks_like_reasoning_model(model_id: str) -> bool:
     that omit TensorFold's `/v1/models` capability metadata.
     """
     return bool(model_id and _REASONING_MODEL_ID_RE.search(model_id))
+
+
+def _is_qwen4_model(model_id: str) -> bool:
+    """True for Qwen4 checkpoints, whose thinking efforts are ('xhigh', 'high', 'low', 'off')."""
+    return bool(model_id and _QWEN4_MODEL_ID_RE.search(model_id))
 
 
 def _is_loopback_url(url: str) -> bool:
@@ -451,6 +461,8 @@ class TensorFoldClient:
         elif not spec.enable_thinking:
             if "none" in caps.supported_efforts:
                 payload["reasoning_effort"] = "none"
+            elif "off" in caps.supported_efforts:
+                payload["reasoning_effort"] = "off"
             if is_tf or not getattr(self, "_chat_template_kwargs_rejected", False):
                 payload["chat_template_kwargs"] = {"enable_thinking": False}
 
@@ -461,6 +473,8 @@ class TensorFoldClient:
                 payload["thinking_budget"] = 0
             if "none" in caps.supported_efforts:
                 payload["reasoning_effort"] = "none"
+            elif "off" in caps.supported_efforts:
+                payload["reasoning_effort"] = "off"
             elif "minimal" in caps.supported_efforts:
                 payload["reasoning_effort"] = "minimal"
 
@@ -493,7 +507,17 @@ class TensorFoldClient:
                 and not getattr(self, "_reasoning_effort_rejected", False)
                 and (getattr(self, "_observed_reasoning", False) or _looks_like_reasoning_model(caps.model_id))
             ):
-                if spec.reasoning_effort in ("low", "medium", "high"):
+                if _is_qwen4_model(caps.model_id):
+                    # Qwen4 only accepts xhigh/high/low/off; sending "medium" or "minimal" returns HTTP 400.
+                    if spec.reasoning_effort in ("low", "high", "xhigh"):
+                        payload["reasoning_effort"] = spec.reasoning_effort
+                    elif spec.reasoning_effort == "minimal":
+                        payload["reasoning_effort"] = "low"
+                    elif spec.reasoning_effort == "medium":
+                        payload["reasoning_effort"] = "high"
+                    elif spec.thinking_budget is not None:
+                        payload["reasoning_effort"] = "low" if spec.thinking_budget <= 1200 else "high"
+                elif spec.reasoning_effort in ("low", "medium", "high"):
                     payload["reasoning_effort"] = spec.reasoning_effort
                 elif spec.thinking_budget is not None:
                     payload["reasoning_effort"] = "low" if spec.thinking_budget <= 1200 else "medium"
@@ -530,6 +554,15 @@ class TensorFoldClient:
 
         return payload
 
+    @staticmethod
+    def _is_effort_value_or_conflict_error(body: str) -> bool:
+        low = body.lower()
+        return (
+            ("unsupported" in low and "reasoning_effort" in low)
+            or ("expected" in low and "reasoning_effort" in low)
+            or ("conflicting" in low and ("thinking" in low or "reasoning_effort" in low))
+        )
+
     async def _post_with_fallback(
         self, payload: dict[str, Any],
     ) -> tuple[Optional[httpx.Response], Optional[str], dict[str, Any]]:
@@ -552,6 +585,7 @@ class TensorFoldClient:
             # Preserve the existing grammar-first fallback on other requests.
             removals = [tuple(key for group in groups[:size] for key in group) for size in range(1, len(groups) + 1)]
 
+        first_err = ""
         for removed in [(), *removals]:
             sent = {key: value for key, value in payload.items() if key not in removed}
             if "reasoning_budget_tokens" in removed:
@@ -563,11 +597,14 @@ class TensorFoldClient:
             if resp.status_code == 200:
                 if "reasoning_budget_tokens" in removed:
                     self._reasoning_budget_tokens_rejected = True
-                if "chat_template_kwargs" in removed:
+                transient_effort_err = self._is_effort_value_or_conflict_error(first_err)
+                if "chat_template_kwargs" in removed and not transient_effort_err:
                     self._chat_template_kwargs_rejected = True
-                if "reasoning_effort" in removed:
+                if "reasoning_effort" in removed and not transient_effort_err:
                     self._reasoning_effort_rejected = True
                 return resp, None, sent
+            if not first_err:
+                first_err = resp.text[:400]
             if resp.status_code not in (400, 422):
                 break
 

@@ -531,3 +531,323 @@ async fn generic_server_can_capture_output_without_llama_cpp_extensions() {
     assert!(capture["generated_token_ids"].is_null() && capture["token_id_source"].is_null());
     assert_eq!(capture["server_usage"]["completion_tokens"], 2);
 }
+
+#[tokio::test]
+async fn qwen4_detection_effort_mapping_and_conflict_avoidance() {
+    use cortheon_rs::client::{is_qwen4_model, looks_like_reasoning_model};
+    for (id, reasoner, qwen4) in [
+        ("Qwen/Qwen4-35B-A3B", true, true),
+        ("Qwen/Qwen4-35B-A3B-FP8", true, true),
+        ("qwen4-35b-a3b", true, true),
+        ("qwen_4_35b", true, true),
+        ("Qwen/Qwen3-32B", true, false),
+        ("qwen40-base", false, false),
+        ("gemma-4-12b-qat", true, false),
+        ("local/bonsai-2-27b", true, false),
+        ("llama3.2:latest", false, false),
+    ] {
+        assert_eq!(looks_like_reasoning_model(id), reasoner, "{id}");
+        assert_eq!(is_qwen4_model(id), qwen4, "{id}");
+    }
+
+    let (url, requests) = server(
+        json!([{"id":"Qwen/Qwen4-35B-A3B-FP8","owned_by":"vllm-frontend-rs","max_model_len":32768}]),
+        vec![
+            completion("ANSWER: 42", "short thought", "stop", 12),
+            completion("ANSWER: 42", "deeper thought", "stop", 20),
+            completion("42", "", "stop", 3),
+            completion("", "long scratchpad", "length", 40),
+            completion("42", "", "stop", 3),
+        ],
+    )
+    .await;
+    let mut ep = Endpoint::connect(&url, None, None, false, 5., 1)
+        .await
+        .unwrap();
+    let tl = Timeline::new();
+    let stats = Stats::default();
+
+    // Standard thinking budgets: <=1200 -> "low", >1200 -> "high" (never "medium")
+    let low_spec = CallSpec {
+        messages: vec![("user".into(), "q".into())],
+        max_tokens: 2500,
+        thinking_budget: Some(700),
+        ..Default::default()
+    };
+    let high_spec = CallSpec {
+        messages: vec![("user".into(), "q".into())],
+        max_tokens: 8192,
+        thinking_budget: Some(1500),
+        ..Default::default()
+    };
+    assert_eq!(
+        ep.complete(&low_spec, "low", &tl, &stats, None)
+            .await
+            .content,
+        "ANSWER: 42"
+    );
+    assert_eq!(
+        ep.complete(&high_spec, "high", &tl, &stats, None)
+            .await
+            .content,
+        "ANSWER: 42"
+    );
+
+    // Qwen4 sampling options (presence_penalty, repetition_penalty, preserve_thinking, xhigh)
+    ep.sampling = r#"{"presence_penalty":0.0,"repetition_penalty":1.0,"chat_template_kwargs":{"preserve_thinking":false,"reasoning_effort":"xhigh"}}"#
+        .parse()
+        .unwrap();
+    // Internal non-thinking call must NOT inherit conflicting reasoning_effort="xhigh"
+    let fast_spec = CallSpec {
+        messages: vec![("user".into(), "q".into())],
+        max_tokens: 64,
+        enable_thinking: false,
+        ..Default::default()
+    };
+    assert_eq!(
+        ep.complete(&fast_spec, "fast", &tl, &stats, None)
+            .await
+            .content,
+        "42"
+    );
+
+    // Recovery commit pass must also omit conflicting reasoning_effort="xhigh"
+    let rec_res = ep.complete(&high_spec, "rec", &tl, &stats, None).await;
+    assert_eq!(rec_res.content, "42");
+
+    let bodies = requests.lock().unwrap();
+    assert_eq!(bodies.len(), 5);
+    assert_eq!(bodies[0]["reasoning_effort"], "low");
+    assert_eq!(bodies[0]["max_tokens"], 6144);
+    assert_eq!(bodies[1]["reasoning_effort"], "high");
+    assert_eq!(bodies[1]["max_tokens"], 8192);
+    assert_eq!(bodies[2]["chat_template_kwargs"]["enable_thinking"], false);
+    assert_eq!(
+        bodies[2]["chat_template_kwargs"]["preserve_thinking"],
+        false
+    );
+    assert!(bodies[2]["chat_template_kwargs"]["reasoning_effort"].is_null());
+    assert!(bodies[2]["reasoning_effort"].is_null());
+    assert_eq!(bodies[2]["presence_penalty"], 0.0);
+    assert_eq!(bodies[2]["repetition_penalty"], 1.0);
+    assert_eq!(
+        bodies[3]["chat_template_kwargs"]["reasoning_effort"],
+        "xhigh"
+    );
+    assert_eq!(bodies[4]["chat_template_kwargs"]["enable_thinking"], false);
+    assert!(bodies[4]["chat_template_kwargs"]["reasoning_effort"].is_null());
+    assert!(bodies[4]["reasoning_effort"].is_null());
+}
+
+#[tokio::test]
+async fn qwen4_effort_value_rejection_does_not_poison_valid_efforts() {
+    let (url, requests) = server(
+        json!([{"id":"generic-qwen4-alias"}]),
+        vec![
+            (
+                StatusCode::BAD_REQUEST,
+                json!({"error":{"message":"unsupported Qwen4 reasoning_effort \"medium\"; expected xhigh, high, low, or off","type":"BadRequestError","param":"chat_template_kwargs","code":400}}),
+            ),
+            completion("7", "thinking", "stop", 5),
+            completion("8", "thinking", "stop", 5),
+        ],
+    )
+    .await;
+    let ep = Endpoint::connect(&url, None, None, false, 3., 1)
+        .await
+        .unwrap();
+    let tl = Timeline::new();
+    let stats = Stats::default();
+    let bad = CallSpec {
+        messages: vec![("user".into(), "q".into())],
+        reasoning_effort: Some("medium".into()),
+        thinking_budget: Some(1500),
+        ..Default::default()
+    };
+    let good = CallSpec {
+        messages: vec![("user".into(), "q".into())],
+        thinking_budget: Some(700),
+        ..Default::default()
+    };
+    // First call triggers reasoning detection only after reply, so force medium via observed reasoning:
+    // Use a model id matching generic reasoner whose backend rejects "medium".
+    let (url2, reqs2) = server(
+        json!([{"id":"deepseek-r1-custom"}]),
+        vec![
+            (
+                StatusCode::BAD_REQUEST,
+                json!({"error":{"message":"unsupported Qwen4 reasoning_effort \"medium\"; expected xhigh, high, low, or off","type":"BadRequestError","param":"chat_template_kwargs","code":400}}),
+            ),
+            completion("7", "thinking", "stop", 5),
+            completion("8", "thinking", "stop", 5),
+        ],
+    )
+    .await;
+    let ep2 = Endpoint::connect(&url2, None, None, false, 3., 1)
+        .await
+        .unwrap();
+    assert_eq!(
+        ep2.complete(&bad, "a", &tl, &stats, None).await.content,
+        "7"
+    );
+    assert_eq!(
+        ep2.complete(&good, "b", &tl, &stats, None).await.content,
+        "8"
+    );
+    let bodies = reqs2.lock().unwrap();
+    assert_eq!(bodies[0]["reasoning_effort"], "medium");
+    assert!(bodies[1]["reasoning_effort"].is_null());
+    // Subsequent valid "low" effort must still be sent (not poisoned)!
+    assert_eq!(bodies[2]["reasoning_effort"], "low");
+    drop((ep, requests, url));
+}
+
+#[tokio::test]
+async fn llamacpp_reasoning_budget_tokens_and_fallback_headroom() {
+    let (url, requests) = server(
+        json!([{"id":"qwen3.5-9b","owned_by":"llamacpp","capabilities":{"completion_chat":true},"meta":{"n_ctx":32768}}]),
+        vec![
+            completion("34", "17*2", "stop", 5),
+            (
+                StatusCode::BAD_REQUEST,
+                json!({"error":"unknown reasoning_budget_tokens"}),
+            ),
+            completion("34", "17*2", "stop", 5),
+            completion("34", "17*2", "stop", 5),
+        ],
+    )
+    .await;
+    let ep = Endpoint::connect(&url, None, None, false, 3., 1)
+        .await
+        .unwrap();
+    assert!(!ep.caps.is_tensorfold);
+    assert!(ep.caps.is_llamacpp);
+    let spec = CallSpec {
+        messages: vec![("user".into(), "17*2".into())],
+        max_tokens: 300,
+        thinking_budget: Some(32),
+        json_schema: Some(json!({"type":"integer"})),
+        ..Default::default()
+    };
+    let tl = Timeline::new();
+    let stats = Stats::default();
+    assert_eq!(
+        ep.complete(&spec, "ok", &tl, &stats, None).await.content,
+        "34"
+    );
+    assert_eq!(
+        ep.complete(&spec, "fb", &tl, &stats, None).await.content,
+        "34"
+    );
+    assert_eq!(
+        ep.complete(&spec, "next", &tl, &stats, None).await.content,
+        "34"
+    );
+    let bodies = requests.lock().unwrap();
+    // First call uses native llama.cpp hard cap without 6144 headroom inflation
+    assert_eq!(bodies[0]["reasoning_budget_tokens"], 32);
+    assert_eq!(bodies[0]["max_tokens"], 300);
+    assert!(bodies[0]["cortheon"].is_null());
+    // Rejected budget restores 6144 headroom immediately while preserving response_format
+    assert!(bodies[2]["reasoning_budget_tokens"].is_null());
+    assert_eq!(bodies[2]["max_tokens"], 6144);
+    assert!(bodies[2]["response_format"].is_object());
+    // Persists rejection on subsequent calls
+    assert_eq!(bodies[3], bodies[2]);
+}
+
+#[tokio::test]
+async fn model_alias_selection_and_non_tensorfold_capabilities() {
+    let (url, _) = server(
+        json!([
+            {"id":"model-a","owned_by":"llamacpp","capabilities":["completion","tools"]},
+            {"id":"model-b","owned_by":"llamacpp","aliases":["model-b-alias"],"capabilities":{"completion_chat":true}},
+            {"id":"model-c","owned_by":"vllm-frontend-rs","alias":"qwen4-alias"}
+        ]),
+        vec![],
+    )
+    .await;
+    let b = Endpoint::connect(&url, Some("model-b-alias"), None, false, 3., 1)
+        .await
+        .unwrap();
+    assert_eq!(b.caps.model_id, "model-b");
+    assert!(!b.caps.is_tensorfold);
+    let c = Endpoint::connect(&url, Some("qwen4-alias"), None, false, 3., 1)
+        .await
+        .unwrap();
+    assert_eq!(c.caps.model_id, "model-c");
+    let err = Endpoint::connect(&url, Some("typo"), None, false, 3., 1)
+        .await
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(
+        err.contains("typo") && err.contains("model-a") && err.contains("model-b-alias"),
+        "{err}"
+    );
+}
+
+#[test]
+fn loopback_url_detection_matches_upstream() {
+    use cortheon_rs::client::is_loopback_url;
+    for (url, expected) in [
+        ("http://127.0.0.1:8000/v1", true),
+        ("http://127.1.2.3:8080/v1", true),
+        ("HTTP://LocalHost:8080/v1", true),
+        ("http://[::1]:8080/v1", true),
+        ("http://[::ffff:127.0.0.1]/v1", true),
+        ("http://[::ffff:10.0.0.1]/v1", false),
+        ("https://api.example.com/v1", false),
+        ("http://10.0.0.1:8080/v1", false),
+        ("http://0.0.0.0/v1", false),
+        ("http://[::]/v1", false),
+        ("http://localhost.example.com/v1", false),
+        ("", false),
+    ] {
+        assert_eq!(is_loopback_url(url), expected, "{url}");
+    }
+}
+
+#[tokio::test]
+async fn empty_reasoning_content_falls_back_to_reasoning_field() {
+    let (url, _) = server(
+        json!([{"id":"Qwen/Qwen4-35B-A3B-FP8"}]),
+        vec![
+            (
+                StatusCode::OK,
+                json!({
+                    "choices":[{"message":{"content":"42","reasoning_content":"","reasoning":"from reasoning field"},"finish_reason":"stop"}],
+                    "usage":{"prompt_tokens":4,"completion_tokens":5}
+                }),
+            ),
+            (
+                StatusCode::OK,
+                json!({
+                    "choices":[{"message":{"content":"42","reasoning_content":"","reasoning":"streamed reasoning"},"finish_reason":"stop"}],
+                    "usage":{"prompt_tokens":4,"completion_tokens":5}
+                }),
+            ),
+        ],
+    )
+    .await;
+    for streaming in [false, true] {
+        let ep = Endpoint::connect(&url, None, None, streaming, 3., 1)
+            .await
+            .unwrap();
+        let res = ep
+            .complete(
+                &CallSpec::default(),
+                "r",
+                &Timeline::new(),
+                &Stats::default(),
+                None,
+            )
+            .await;
+        assert_eq!(res.content, "42");
+        assert!(
+            res.reasoning == "from reasoning field" || res.reasoning == "streamed reasoning",
+            "{:?}",
+            res.reasoning
+        );
+    }
+}
