@@ -28,6 +28,7 @@ pub struct BuildOpts {
     pub light_workers: usize,
     pub sandbox_timeout_s: f64,
     pub agree: usize,
+    pub max_pal_repairs: usize,
     pub speculative: bool,
 }
 
@@ -78,24 +79,30 @@ pub async fn build_ctx_for_arms(o: &BuildOpts, arms: &[String], n: usize) -> Res
         cortheon_src: Some(o.cortheon_src.clone()),
         workers: n,
     };
-    let (exec_pool, light_pool) = if early_vote && arms.iter().all(|arm| arm == "maj_early") {
-        (
-            VerifierPool::lazy(vc(o.exec_workers)),
-            VerifierPool::lazy(vc(o.light_workers)),
-        )
-    } else {
-        tokio::try_join!(
-            VerifierPool::start(vc(o.exec_workers)),
-            VerifierPool::start(vc(o.light_workers))
-        )?
-    };
+    let (exec_pool, light_pool, sandbox_pkg_hint) =
+        if early_vote && arms.iter().all(|arm| arm == "maj_early") {
+            (
+                VerifierPool::lazy(vc(o.exec_workers)),
+                VerifierPool::lazy(vc(o.light_workers)),
+                crate::prompts::DEFAULT_SANDBOX_PKG_HINT.to_owned(),
+            )
+        } else {
+            let (exec_pool, light_pool) = tokio::try_join!(
+                VerifierPool::start(vc(o.exec_workers)),
+                VerifierPool::start(vc(o.light_workers))
+            )?;
+            let pkg_hint = light_pool.pkg_hint().await?;
+            (exec_pool, light_pool, pkg_hint)
+        };
     Ok(Arc::new(Ctx {
         endpoints: eps,
         skills: SkillPack::load(&o.cortheon_src)?,
         exec_pool,
         light_pool,
+        sandbox_pkg_hint,
         sandbox_timeout_s: o.sandbox_timeout_s,
         agree: o.agree,
+        max_pal_repairs: o.max_pal_repairs,
         speculative: o.speculative,
         serial_attempts: o.deterministic_seed.is_some(),
         stats: Stats::default(),
@@ -165,7 +172,8 @@ pub async fn run_one_with_timeline(
                 json!({"early_aborted": tr.early_aborted, "spec_hits": tr.spec_hits,
                     "wave2_triggered": tr.wave2_triggered, "wave2_reason": tr.wave2_reason,
                     "verified": tr.verified, "final_explanation": tr.final_explanation,
-                    "recovered_from_disagreement": tr.recovered_from_disagreement}),
+                    "recovered_from_disagreement": tr.recovered_from_disagreement,
+                    "cancelled_calls": tr.cancelled_calls, "usage_complete": tr.usage_complete}),
             )
         }
         "maj" | "maj4_prose" | "maj8_prose" => {
@@ -236,9 +244,15 @@ pub async fn run_one_with_timeline(
     } else {
         detail
     };
+    let cancelled_calls = ctx
+        .stats
+        .cancelled_calls
+        .load(std::sync::atomic::Ordering::SeqCst);
     let row = json!({
         "impl": "rust", "arm": arm, "id": item.id, "samples": samples, "expected": expected, "predicted": predicted,
-        "correct": correct, "wall_s": b.wall_s, "llm_calls": b.requests, "prompt_tokens": pt,
+        "correct": correct, "wall_s": b.wall_s, "llm_calls": b.requests,
+        "cancelled_calls": cancelled_calls, "usage_complete": cancelled_calls == 0,
+        "prompt_tokens": pt,
         "completion_tokens": ct, "reasoning_tokens": sum_usage("/completion_tokens_details/reasoning_tokens"),
         "cached_tokens": sum_usage("/prompt_tokens_details/cached_tokens"),
         "total_tokens": pt.zip(ct).map(|(p, c)| p + c), "detail": detail, "breakdown": b, "extra": extra,

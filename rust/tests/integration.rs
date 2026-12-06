@@ -19,30 +19,25 @@ async fn failed_streams_cannot_supply_a_fallback_answer_or_an_audit_vote() {
     use serde_json::json;
 
     async fn reply(State(audit): State<bool>, Json(request): Json<Value>) -> String {
-        let system = request["messages"][0]["content"].as_str().unwrap();
         let prompt = request["messages"].as_array().unwrap().last().unwrap()["content"]
             .as_str()
             .unwrap();
         let (text, failed) = if request.get("response_format").is_some() {
             (r#"{"final_answer":"777"}"#.into(), true)
-        } else if system.starts_with("Compare Candidate A") {
+        } else if prompt.contains("CANDIDATE A") && prompt.contains("CANDIDATE B") {
             ("WINNER: B".into(), true)
         } else if !audit {
             (String::new(), false)
-        } else if system.starts_with("You are a strict") {
-            ("A".into(), false) // A in both sample orders requires an audit.
+        } else if prompt.contains("PROTOCOL (pal_exact)")
+            || prompt.contains("PROTOCOL (falsifier_reread)")
+        {
+            (pal("7", ""), false)
+        } else if prompt.contains("PROTOCOL (pal_skeptic)")
+            || prompt.contains("PROTOCOL (falsifier_bruteforce)")
+        {
+            (pal("8", ""), false)
         } else {
-            (
-                pal(
-                    if prompt.contains("PROTOCOL (pal_exact)") {
-                        "7"
-                    } else {
-                        "8"
-                    },
-                    "",
-                ),
-                false,
-            )
+            (String::new(), false)
         };
         let choice = json!({"choices":[{"index":0,"delta":{"content":text},
             "finish_reason":if failed {Value::Null} else {json!("stop")}}]});
@@ -56,7 +51,7 @@ async fn failed_streams_cannot_supply_a_fallback_answer_or_an_audit_vote() {
     }
     for (audit, expected, decision) in [
         (false, "", "fallback_extract_failed"),
-        (true, "7", "pairwise_audit_failed_default_A"),
+        (true, "7", "exec_arbiter_failed_default_A"),
     ] {
         let app = Router::new()
             .route(
@@ -68,14 +63,16 @@ async fn failed_streams_cannot_supply_a_fallback_answer_or_an_audit_vote() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}/v1", listener.local_addr().unwrap());
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let ctx = ctx_for(vec![url], 2, false, 5.).await;
+        let mut opts = opts_for(vec![url], 2, false, 5.);
+        opts.max_pal_repairs = 0;
+        let ctx = build_ctx(&opts).await.unwrap();
         let tr = solve_reasoning(
             ctx,
             &Timeline::new(),
             PROBLEM,
             if audit { 2 } else { 1 },
             false,
-            false,
+            audit,
         )
         .await
         .unwrap();
@@ -147,6 +144,7 @@ fn opts_for(urls: Vec<String>, agree: usize, speculative: bool, timeout: f64) ->
         light_workers: 2,
         sandbox_timeout_s: timeout,
         agree,
+        max_pal_repairs: 1,
         speculative,
     }
 }
@@ -450,6 +448,7 @@ async fn sampling_and_cap_reach_both_endpoints_and_fallback() {
     let (first, _h1) = mock::spawn(scenario.clone(), 0).await.unwrap();
     let (second, _h2) = mock::spawn(scenario, 0).await.unwrap();
     let mut opts = opts_for(vec![first.clone(), second.clone()], 2, false, 10.0);
+    opts.max_pal_repairs = 0;
     opts.sampling = r#"{"temperature":1.0,"top_p":1.0,"top_k":50,"min_p":0.0,"chat_template_kwargs":{"reasoning_effort":0.9}}"#.parse().unwrap();
     opts.max_tokens = Some(6144);
     opts.request_timeout_s = 14400;
@@ -465,9 +464,9 @@ async fn sampling_and_cap_reach_both_endpoints_and_fallback() {
     for (url, expected_seeds) in [
         (
             first,
-            vec![None, Some(101), Some(101), Some(303), Some(303)],
+            vec![None, Some(101), Some(101), Some(202), Some(303)],
         ),
-        (second, vec![Some(202), Some(202), Some(404), Some(404)]),
+        (second, vec![Some(202), Some(303), Some(404), Some(404)]),
     ] {
         let observed = stats(&url).await;
         let mut seeds = vec![];
@@ -507,6 +506,7 @@ async fn deterministic_capture_preserves_order_seed_and_all_four_attempts() {
     };
     let (url, _h) = mock::spawn(scenario, 0).await.unwrap();
     let mut opts = opts_for(vec![url], 2, false, 10.0);
+    opts.max_pal_repairs = 0;
     opts.deterministic_seed = Some(42);
     opts.capture_output = true;
     opts.stream = false;
@@ -523,8 +523,8 @@ async fn deterministic_capture_preserves_order_seed_and_all_four_attempts() {
         outputs.iter().map(|e| e.slot.as_str()).collect::<Vec<_>>(),
         [
             "w1_pal_exact",
-            "w1_pal_alt_z3",
             "w1_pal_skeptic",
+            "w1_pal_alt_z3",
             "w1_analytical",
             "reason_fallback_extract",
             "maj_s0",
@@ -550,22 +550,31 @@ async fn deterministic_capture_preserves_order_seed_and_all_four_attempts() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn early_abort_cancels_stragglers() {
+    // Stage 1A: pal_exact succeeds (70) while pal_skeptic fails -> Stage 1B launches
+    // pal_alt_z3 + slow analytical. Once pal_alt_z3 confirms 70, analytical is cancelled!
     let sc = Scenario {
         model: "m".into(),
         rules: vec![
             rule("PROTOCOL (pal_exact)", pal("70", ""), 10.0, 400.0),
-            rule("PROTOCOL (pal_skeptic)", pal("70", ""), 10.0, 300.0),
-            rule("PROTOCOL (pal_alt_z3)", pal("70", ""), 10.0, 5.0), // ~25 s if not cancelled
+            rule(
+                "PROTOCOL (pal_skeptic)",
+                "```python\nraise ValueError('bad')\n```".into(),
+                10.0,
+                400.0,
+            ),
+            rule("PROTOCOL (pal_alt_z3)", pal("70", ""), 10.0, 400.0),
             rule(
                 "PROTOCOL (analytical)",
                 format!("{}ANSWER: 70", "x\n".repeat(200)),
                 10.0,
-                5.0,
+                5.0, // ~25 s if not cancelled
             ),
         ],
     };
     let (url, _h) = mock::spawn(sc, 0).await.unwrap();
-    let ctx = ctx_for(vec![url.clone()], 2, false, 10.0).await;
+    let mut opts = opts_for(vec![url.clone()], 2, false, 10.0);
+    opts.max_pal_repairs = 0;
+    let ctx = build_ctx(&opts).await.unwrap();
     let tl = Timeline::new();
     tl.emit("problem_start", "", 0, "");
     let t0 = Instant::now();
@@ -576,19 +585,18 @@ async fn early_abort_cancels_stragglers() {
     let wall = t0.elapsed().as_secs_f64();
     assert_eq!(tr.final_answer, "70");
     assert!(tr.early_aborted, "expected early abort");
-    assert!(
-        wall < 5.0,
-        "stragglers were not cancelled (wall {wall:.2}s)"
-    );
+    assert!(wall < 5.0, "straggler was not cancelled (wall {wall:.2}s)");
     let names: Vec<_> = tr
         .wave1
         .iter()
         .filter(|o| o.error == "cancelled_early_consensus")
         .map(|o| o.name.clone())
         .collect();
-    assert_eq!(names, vec!["pal_alt_z3", "analytical"]);
+    assert_eq!(names, vec!["analytical"]);
+    assert_eq!(tr.cancelled_calls, 1);
+    assert!(!tr.usage_complete);
     let b = breakdown(&tl.events());
-    assert_eq!(b.cancelled_requests, 2);
+    assert_eq!(b.cancelled_requests, 1);
     assert!(
         b.cancel_latency_s.unwrap() < 0.05,
         "cancel latency {:?}",
@@ -596,24 +604,51 @@ async fn early_abort_cancels_stragglers() {
     );
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     let s = stats(&url).await;
-    assert_eq!(s["aborted"], 2, "server must observe 2 client aborts: {s}");
-    assert_eq!(s["completed"], 2);
+    assert_eq!(s["aborted"], 1, "server must observe 1 client abort: {s}");
+    assert_eq!(s["completed"], 3);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn stage1a_fast_pair_and_tir_self_repair_exit_without_stage1b() {
+    let sc = Scenario {
+        model: "m".into(),
+        rules: vec![
+            rule("PROTOCOL (pal_exact)", pal("70", ""), 5.0, 2000.0),
+            rule(
+                "PROTOCOL (pal_skeptic)",
+                "```python\nprint('debug_val:', 70)\nprint('ANSWER: -5')\n```".into(),
+                5.0,
+                2000.0,
+            ),
+            rule("SANDBOX FEEDBACK", pal("70", ""), 5.0, 2000.0),
+        ],
+    };
+    let (url, _h) = mock::spawn(sc, 0).await.unwrap();
+    let ctx = ctx_for(vec![url.clone()], 2, false, 10.0).await;
+    let tl = Timeline::new();
+    let tr = solve_reasoning(ctx, &tl, PROBLEM, 4, false, false)
+        .await
+        .unwrap();
+    assert_eq!(tr.final_answer, "70");
+    assert!(tr.verified);
+    assert!(tr.early_aborted);
+    assert_eq!(tr.cancelled_calls, 0);
+    assert!(tr.usage_complete);
+    // Only pal_exact, pal_skeptic, and pal_skeptic_fix1 ran; Stage 1B never launched!
+    assert_eq!(stats(&url).await["started"], 3);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn disagreement_waits_for_third_vote() {
+    // Stage 1A disagrees (70 vs 71) -> Stage 1B runs both pal_alt_z3 and analytical cleanly
+    // without early-aborting while competing PALs exist.
     let sc = Scenario {
         model: "m".into(),
         rules: vec![
             rule("PROTOCOL (pal_exact)", pal("70", ""), 5.0, 2000.0),
             rule("PROTOCOL (pal_skeptic)", pal("71", ""), 5.0, 1000.0),
-            rule("PROTOCOL (pal_alt_z3)", pal("70", ""), 5.0, 300.0),
-            rule(
-                "PROTOCOL (analytical)",
-                format!("{}ANSWER: 70", "x\n".repeat(400)),
-                5.0,
-                5.0,
-            ),
+            rule("PROTOCOL (pal_alt_z3)", pal("70", ""), 5.0, 1000.0),
+            rule("PROTOCOL (analytical)", "ANSWER: 70".into(), 5.0, 1000.0),
         ],
     };
     let (url, _h) = mock::spawn(sc, 0).await.unwrap();
@@ -622,40 +657,44 @@ async fn disagreement_waits_for_third_vote() {
     let tr = solve_reasoning(ctx, &tl, PROBLEM, 4, false, false)
         .await
         .unwrap();
-    assert!(tr.early_aborted);
+    assert!(!tr.early_aborted);
     assert_eq!(tr.final_answer, "70");
     let got: Vec<_> = tr.wave1.iter().map(|o| o.norm_answer.clone()).collect();
-    assert_eq!(got, vec!["70", "70", "71", ""]);
-    // 2 PAL clusters at the end of wave 1 -> wave-1-only verdict with disagreement noted
+    assert_eq!(got, vec!["70", "71", "70", "70"]);
     assert!(
         tr.wave2_reason.contains("PAL script disagreement"),
         "{}",
         tr.wave2_reason
     );
-    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-    assert_eq!(stats(&url).await["aborted"], 1);
+    assert_eq!(stats(&url).await["completed"], 4);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn analytical_contradiction_blocks_two_vote_abort() {
-    // analytical finishes first with 71; two PALs agree on 70 -> needs a 3rd PAL (Cortheon rule)
+    // Stage 1A has 1 PAL (70) + 1 fail -> Stage 1B runs analytical (fast, 71) + pal_alt_z3 (70).
+    // Analytical finished first with 71, so the 2-PAL consensus (70) does NOT early-abort.
     let sc = Scenario {
         model: "m".into(),
         rules: vec![
+            rule("PROTOCOL (pal_exact)", pal("70", ""), 5.0, 2000.0),
+            rule(
+                "PROTOCOL (pal_skeptic)",
+                "```python\nraise ValueError('fail')\n```".into(),
+                5.0,
+                2000.0,
+            ),
             rule("PROTOCOL (analytical)", "ANSWER: 71".into(), 1.0, 2000.0),
-            rule("PROTOCOL (pal_exact)", pal("70", ""), 50.0, 1000.0),
-            rule("PROTOCOL (pal_skeptic)", pal("70", ""), 50.0, 800.0),
-            rule("PROTOCOL (pal_alt_z3)", pal("70", ""), 50.0, 150.0),
+            rule("PROTOCOL (pal_alt_z3)", pal("70", ""), 50.0, 500.0),
         ],
     };
     let (url, _h) = mock::spawn(sc, 0).await.unwrap();
-    let ctx = ctx_for(vec![url.clone()], 2, false, 10.0).await;
+    let mut opts = opts_for(vec![url.clone()], 2, false, 10.0);
+    opts.max_pal_repairs = 0;
+    let ctx = build_ctx(&opts).await.unwrap();
     let tl = Timeline::new();
     let tr = solve_reasoning(ctx, &tl, PROBLEM, 4, false, false)
         .await
         .unwrap();
-    // The upstream solver records early_abort only while a slot is pending.
-    // The third PAL resolves the contradiction and also finishes the last slot.
     assert!(!tr.early_aborted);
     assert!(!tl.events().iter().any(|ev| ev.ev == "req_cancel"));
     assert!(
@@ -665,6 +704,7 @@ async fn analytical_contradiction_blocks_two_vote_abort() {
         "nothing left to cancel"
     );
     assert_eq!(tr.final_answer, "70");
+    assert!(tr.wave2_reason.contains("disagreed with analytical"));
     assert_eq!(stats(&url).await["aborted"], 0);
 }
 
@@ -830,11 +870,12 @@ async fn verifier_failures_return_an_error_without_grading_the_problem() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn multi_endpoint_fanout() {
+    // Stage 1A disagrees -> Stage 1B runs too, hitting both endpoints (2 calls each).
     let mk = || Scenario {
         model: "m".into(),
         rules: vec![
             rule("PROTOCOL (pal_exact)", pal("70", ""), 5.0, 2000.0),
-            rule("PROTOCOL (pal_skeptic)", pal("70", ""), 5.0, 2000.0),
+            rule("PROTOCOL (pal_skeptic)", pal("71", ""), 5.0, 2000.0),
             rule("PROTOCOL (pal_alt_z3)", pal("70", ""), 5.0, 2000.0),
             rule("PROTOCOL (analytical)", "ANSWER: 70".into(), 5.0, 2000.0),
         ],
@@ -870,7 +911,9 @@ async fn verifier_timeout_does_not_hang() {
         ],
     };
     let (url, _h) = mock::spawn(sc, 0).await.unwrap();
-    let ctx = ctx_for(vec![url], 2, false, 1.0).await;
+    let mut opts = opts_for(vec![url], 2, false, 1.0);
+    opts.max_pal_repairs = 0;
+    let ctx = build_ctx(&opts).await.unwrap();
     let t0 = Instant::now();
     let tr = solve_reasoning(ctx, &Timeline::new(), PROBLEM, 4, false, false)
         .await
@@ -878,12 +921,7 @@ async fn verifier_timeout_does_not_hang() {
     assert_eq!(tr.final_answer, "70");
     assert!(t0.elapsed().as_secs_f64() < 5.0);
     let ex = &tr.wave1[0];
-    // either it timed out (TIMEOUT) or was abandoned when the other two PALs agreed first
-    assert!(
-        ex.error.contains("TIMEOUT") || ex.error == "cancelled_early_consensus",
-        "{}",
-        ex.error
-    );
+    assert!(ex.error.contains("TIMEOUT"), "{}", ex.error);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -915,25 +953,37 @@ async fn exec_pool_enforces_sandbox_timeout() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn straggler_verifier_is_killed_after_consensus() {
-    // alt_z3 finishes first with a script that loops forever (10 s sandbox timeout);
-    // the two agreeing PALs win -> the looping check must be killed, freeing its worker.
+    // Stage 1A disagrees (70 vs 71), triggering Wave 2: falsifier_bruteforce runs an
+    // infinite loop (10 s sandbox timeout) while the two unanchored falsifiers reach
+    // 2/3 Wave-2 consensus on 70 -> the looping verifier must be killed immediately.
     let looping = "```python\nwhile True:\n    pass\n```\n".to_string();
     let sc = Scenario {
         model: "m".into(),
         rules: vec![
-            rule("PROTOCOL (pal_alt_z3)", looping, 1.0, 5000.0),
-            rule("PROTOCOL (pal_exact)", pal("70", ""), 150.0, 2000.0),
-            rule("PROTOCOL (pal_skeptic)", pal("70", ""), 150.0, 2000.0),
-            rule("PROTOCOL (analytical)", "x\n".repeat(400), 1.0, 5.0),
+            rule("PROTOCOL (pal_exact)", pal("70", ""), 1.0, 5000.0),
+            rule("PROTOCOL (pal_skeptic)", pal("71", ""), 1.0, 5000.0),
+            rule("PROTOCOL (pal_alt_z3)", pal("70", ""), 1.0, 5000.0),
+            rule("PROTOCOL (analytical)", "ANSWER: 71".into(), 1.0, 5000.0),
+            rule("PROTOCOL (falsifier_bruteforce)", looping, 1.0, 5000.0),
+            rule("PROTOCOL (falsifier_reread)", pal("70", ""), 150.0, 2000.0),
+            rule(
+                "PROTOCOL (falsifier_numeric_z3)",
+                pal("70", ""),
+                150.0,
+                2000.0,
+            ),
         ],
     };
     let (url, _h) = mock::spawn(sc, 0).await.unwrap();
-    let ctx = ctx_for(vec![url], 2, false, 10.0).await;
+    let mut opts = opts_for(vec![url], 2, false, 10.0);
+    opts.max_pal_repairs = 0;
+    let ctx = build_ctx(&opts).await.unwrap();
     let tl = Timeline::new();
-    let tr = solve_reasoning(ctx.clone(), &tl, PROBLEM, 4, false, false)
+    let tr = solve_reasoning(ctx.clone(), &tl, PROBLEM, 4, false, true)
         .await
         .unwrap();
     assert_eq!(tr.final_answer, "70");
+    assert!(tr.wave2_triggered);
     assert!(tr.early_aborted);
     // All 4 exec workers must be free again almost immediately (without the kill, the
     // looping check would hold its worker for the full 10 s sandbox timeout).
@@ -952,7 +1002,7 @@ async fn straggler_verifier_is_killed_after_consensus() {
     let spans: Vec<_> = tl
         .events()
         .into_iter()
-        .filter(|e| e.slot == "w1_pal_alt_z3" && e.ev.starts_with("verify_"))
+        .filter(|e| e.slot == "w2_falsifier_bruteforce" && e.ev.starts_with("verify_"))
         .map(|e| (e.ev, e.note))
         .collect();
     assert_eq!(

@@ -114,6 +114,7 @@ fn opts(endpoints: Vec<String>) -> BuildOpts {
         light_workers: 1,
         sandbox_timeout_s: 1.0,
         agree: 2,
+        max_pal_repairs: 1,
         speculative: false,
     }
 }
