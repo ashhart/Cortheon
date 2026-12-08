@@ -82,6 +82,8 @@ class ReasonForgeTrace:
     cancelled_calls: int = 0
     usage_complete: bool = True
     partial_completion_tokens: int = 0
+    spec_hits: int = 0
+    adaptive_tier: str = ""
 
 
 _ANSWER_LINE_RE = re.compile(r"^\s*(?:FINAL[_\s]*)?ANSWER\s*[:=]\s*(.+?)\s*$", re.IGNORECASE)
@@ -555,13 +557,39 @@ def _branch_weight(o: BranchOutcome) -> float:
     return 0.0
 
 
-def _execute_pal_outcome(outcome: BranchOutcome, timeout_s: float = 10.0) -> None:
-    code = extract_python_code(outcome.raw_content)
+def _closed_fences(text: str) -> int:
+    """Count completed markdown fenced code blocks in a streamed reply (matches cortheon-rs)."""
+    in_fence = False
+    closed = 0
+    for raw_line in text.splitlines():
+        if raw_line.lstrip().startswith("```"):
+            if in_fence:
+                closed += 1
+            in_fence = not in_fence
+    return closed
+
+
+_HARD_DIFFICULTY_RE = re.compile(
+    r"(?:\baime\b|\bimo\b|\bputnam\b|\busamo\b|remainder\s+when|divided\s+by\s+1000|"
+    r"tetrahedron|circumcircle|incircle|polynomial|minimum\s+possible|maximum\s+possible|"
+    r"relatively\s+prime|expected\s+value|probability|recurrence|isomorphic|prove\s+that|"
+    r"diophantine|modular|eigenvalue|integral|summation|combinator)",
+    re.IGNORECASE,
+)
+
+
+def _estimate_difficulty(problem: str) -> str:
+    """Zero-LLM deterministic difficulty classifier for adaptive compute allocation."""
+    s = (problem or "").strip()
+    if len(s) >= 520 or _HARD_DIFFICULTY_RE.search(s):
+        return "hard"
+    if len(s) <= 160 and s.count("\n") <= 2 and s.count(".") <= 2:
+        return "easy"
+    return "standard"
+
+
+def _apply_pal_exec_result(outcome: BranchOutcome, code: str, res: ExecResult) -> None:
     outcome.code = code
-    if not code:
-        outcome.error = "No valid Python code block extracted"
-        return
-    res = run_python(code, timeout_s=timeout_s)
     outcome.exec_result = res
     if not res.ok:
         outcome.error = res.short_error(600)
@@ -573,6 +601,16 @@ def _execute_pal_outcome(outcome: BranchOutcome, timeout_s: float = 10.0) -> Non
     outcome.raw_answer = raw_ans
     outcome.norm_answer = normalize_answer(raw_ans)
     outcome.verified_constraints = _has_executable_assert(code)
+
+
+def _execute_pal_outcome(outcome: BranchOutcome, timeout_s: float = 10.0) -> None:
+    code = extract_python_code(outcome.raw_content)
+    outcome.code = code
+    if not code:
+        outcome.error = "No valid Python code block extracted"
+        return
+    res = run_python(code, timeout_s=timeout_s)
+    _apply_pal_exec_result(outcome, code, res)
 
 
 def _emit(
@@ -704,6 +742,9 @@ async def solve_reasoning(
     skill_forge: Optional[Any] = None,
     card_free: bool = False,
     active_repl_probe: bool = False,
+    speculative: Optional[bool] = None,
+    adaptive_compute: bool = False,
+    extra_rules: Optional[list[str]] = None,
     on_event: Optional[Callable[[dict[str, Any]], None]] = None,
 ) -> ReasonForgeTrace:
     """Solve a hard math, logic, combinatorics, probability, or constraint problem.
@@ -748,6 +789,9 @@ async def solve_reasoning(
         shared_sys += "\n\n" + lessons_block
     if sf_block:
         shared_sys += "\n\n" + sf_block
+    clean_extra_rules = [str(r).strip() for r in (extra_rules or []) if str(r).strip()]
+    if clean_extra_rules:
+        shared_sys += "\n\nOPERATIONAL RULES:\n" + "\n".join(f"- {r}" for r in clean_extra_rules[:6])
 
     math_sys = "You are an IMO/Putnam gold-medalist mathematician. Be rigorous, concise, and exact."
 
@@ -760,6 +804,17 @@ async def solve_reasoning(
     think_pal = 1200 if deep else 700
     think_ana = 2000 if deep else 1300
     pal_effort = None
+    if adaptive_compute:
+        tier = _estimate_difficulty(problem)
+        trace.adaptive_tier = tier
+        if tier == "easy" and not deep:
+            think_pal = 450
+            think_ana = 900
+        elif tier == "hard" and not deep:
+            think_pal = 1100
+            think_ana = 1800
+
+    speculative_enabled = bool(getattr(client, "stream", False)) if speculative is None else bool(speculative)
 
     if card_free:
         wave1_roles = [
@@ -815,6 +870,107 @@ async def solve_reasoning(
             return _is_valid_pal(o)
         return not o.error
 
+    _base_client_cancelled = int(
+        client.stats_dict().get("cancelled_calls", 0)
+        if callable(getattr(client, "stats_dict", None))
+        else 0
+    )
+    _base_client_partial = int(
+        client.stats_dict().get("partial_completion_tokens", 0)
+        if callable(getattr(client, "stats_dict", None))
+        else 0
+    )
+    _cancelled_during_complete = [0]
+
+    def _finalize_usage_telemetry() -> None:
+        if isinstance(client, TensorFoldClient):
+            cur_stats = client.stats_dict()
+            cc = max(0, int(cur_stats.get("cancelled_calls", 0)) - _base_client_cancelled)
+            pt = max(0, int(cur_stats.get("partial_completion_tokens", 0)) - _base_client_partial)
+        else:
+            cc = _cancelled_during_complete[0]
+            pt = 0
+        trace.cancelled_calls = cc
+        trace.usage_complete = cc == 0
+        trace.partial_completion_tokens = pt
+
+    async def _complete_with_speculation(
+        spec: CallSpec,
+        exec_timeout_s: float,
+        *,
+        allow_speculative: bool,
+    ) -> tuple[Any, Optional[str], Optional[asyncio.Task[ExecResult]]]:
+        use_spec = bool(allow_speculative and speculative_enabled and getattr(client, "stream", False))
+        if not use_spec:
+            try:
+                res = await client.complete(spec)
+            except asyncio.CancelledError:
+                _cancelled_during_complete[0] += 1
+                raise
+            return res, None, None
+
+        spec_state: dict[str, Any] = {"fences": 0, "code": None, "task": None}
+
+        def _on_content(accumulated: str) -> None:
+            n_fences = _closed_fences(accumulated)
+            if n_fences <= spec_state["fences"]:
+                return
+            spec_state["fences"] = n_fences
+            code = extract_python_code(accumulated)
+            if not code or code == spec_state["code"]:
+                return
+            prev_task = spec_state["task"]
+            if prev_task is not None and not prev_task.done():
+                prev_task.cancel()
+            spec_state["code"] = code
+            spec_state["task"] = asyncio.create_task(asyncio.to_thread(run_python, code, exec_timeout_s))
+
+        try:
+            res = await client.complete(spec, stream=True, on_content=_on_content)
+        except asyncio.CancelledError:
+            _cancelled_during_complete[0] += 1
+            st = spec_state["task"]
+            if st is not None:
+                if not st.done():
+                    st.cancel()
+                try:
+                    await st
+                except BaseException:
+                    pass
+            raise
+        return res, spec_state["code"], spec_state["task"]
+
+    async def _cancel_spec_task(spec_task: Optional[asyncio.Task[ExecResult]]) -> None:
+        if spec_task is None:
+            return
+        if not spec_task.done():
+            spec_task.cancel()
+        try:
+            await spec_task
+        except BaseException:
+            pass
+
+    async def _execute_pal_outcome_async(
+        outcome: BranchOutcome,
+        exec_timeout_s: float,
+        spec_code: Optional[str] = None,
+        spec_task: Optional[asyncio.Task[ExecResult]] = None,
+    ) -> None:
+        code = extract_python_code(outcome.raw_content)
+        if spec_task is not None and code and spec_code == code:
+            try:
+                exec_res = await spec_task
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                await asyncio.to_thread(_execute_pal_outcome, outcome, exec_timeout_s)
+                return
+            trace.spec_hits += 1
+            _apply_pal_exec_result(outcome, code, exec_res)
+            return
+        await _cancel_spec_task(spec_task)
+        await asyncio.to_thread(_execute_pal_outcome, outcome, exec_timeout_s)
+
     async def _repair_pal_outcome_inplace(
         out: BranchOutcome,
         *,
@@ -863,29 +1019,27 @@ async def solve_reasoning(
                 )
 
             fix_tb = 450 if attempt == 1 else 650
-            try:
-                fix_res = await client.complete(
-                    CallSpec(
-                        messages=[
-                            {"role": "system", "content": shared_sys},
-                            {"role": "user", "content": fix_user},
-                        ],
-                        tag=f"{base_tag}_fix{attempt}",
-                        max_tokens=fix_tb + 2000,
-                        temperature=0.15 if attempt == 1 else 0.30,
-                        seed=seed + 1000 * attempt,
-                        enable_thinking=True,
-                        thinking_budget=fix_tb,
-                        reasoning_effort=pal_effort,
-                        loop_guard=True,
-                    )
-                )
-            except asyncio.CancelledError:
-                _cancelled_during_complete[0] += 1
-                raise
+            fix_spec = CallSpec(
+                messages=[
+                    {"role": "system", "content": shared_sys},
+                    {"role": "user", "content": fix_user},
+                ],
+                tag=f"{base_tag}_fix{attempt}",
+                max_tokens=fix_tb + 2000,
+                temperature=0.15 if attempt == 1 else 0.30,
+                seed=seed + 1000 * attempt,
+                enable_thinking=True,
+                thinking_budget=fix_tb,
+                reasoning_effort=pal_effort,
+                loop_guard=True,
+            )
+            fix_res, fix_spec_code, fix_spec_task = await _complete_with_speculation(
+                fix_spec, exec_timeout_s, allow_speculative=True
+            )
             extra_tok += int(getattr(fix_res, "completion_tokens", 0) or 0)
             out.latency_s += float(fix_res.latency_s or 0.0)
             if not fix_res.ok:
+                await _cancel_spec_task(fix_spec_task)
                 break
             repaired = BranchOutcome(
                 name=out.name,
@@ -896,7 +1050,7 @@ async def solve_reasoning(
                 latency_s=out.latency_s,
                 error=fix_res.raw_error or "",
             )
-            await asyncio.to_thread(_execute_pal_outcome, repaired, exec_timeout_s)
+            await _execute_pal_outcome_async(repaired, exec_timeout_s, fix_spec_code, fix_spec_task)
             # Adopt repaired attempt if it became valid OR produced fresher code/diagnostics for a 2nd turn
             if _is_valid_pal(repaired) or repaired.code:
                 prev_code = out.code
@@ -923,30 +1077,6 @@ async def solve_reasoning(
                 out.error = repaired.error
         return extra_tok
 
-    _base_client_cancelled = int(
-        client.stats_dict().get("cancelled_calls", 0)
-        if callable(getattr(client, "stats_dict", None))
-        else 0
-    )
-    _base_client_partial = int(
-        client.stats_dict().get("partial_completion_tokens", 0)
-        if callable(getattr(client, "stats_dict", None))
-        else 0
-    )
-    _cancelled_during_complete = [0]
-
-    def _finalize_usage_telemetry() -> None:
-        if isinstance(client, TensorFoldClient):
-            cur_stats = client.stats_dict()
-            cc = max(0, int(cur_stats.get("cancelled_calls", 0)) - _base_client_cancelled)
-            pt = max(0, int(cur_stats.get("partial_completion_tokens", 0)) - _base_client_partial)
-        else:
-            cc = _cancelled_during_complete[0]
-            pt = 0
-        trace.cancelled_calls = cc
-        trace.usage_complete = cc == 0
-        trace.partial_completion_tokens = pt
-
     async def _run_single_slot(
         idx: int,
         name: str,
@@ -958,11 +1088,9 @@ async def solve_reasoning(
         repairs: Optional[int] = None,
     ) -> tuple[int, BranchOutcome, int, float]:
         slot_t0 = time.perf_counter()
-        try:
-            res = await client.complete(spec)
-        except asyncio.CancelledError:
-            _cancelled_during_complete[0] += 1
-            raise
+        res, spec_code, spec_task = await _complete_with_speculation(
+            spec, exec_timeout_s, allow_speculative=(kind == "pal")
+        )
         tok = int(getattr(res, "completion_tokens", 0) or 0)
         out = BranchOutcome(
             name=name,
@@ -975,7 +1103,7 @@ async def solve_reasoning(
         )
         if res.ok:
             if kind == "pal":
-                await asyncio.to_thread(_execute_pal_outcome, out, exec_timeout_s)
+                await _execute_pal_outcome_async(out, exec_timeout_s, spec_code, spec_task)
                 n_rep = max_pal_repairs if repairs is None else repairs
                 if n_rep > 0 and not _is_valid_pal(out):
                     tok += await _repair_pal_outcome_inplace(
@@ -989,6 +1117,8 @@ async def solve_reasoning(
                 raw_ans = extract_answer_from_prose(res.content)
                 out.raw_answer = raw_ans
                 out.norm_answer = normalize_answer(raw_ans)
+        else:
+            await _cancel_spec_task(spec_task)
         slot_elapsed = max(time.perf_counter() - slot_t0, float(out.latency_s or 0.0))
         return idx, out, tok, slot_elapsed
 
@@ -1783,20 +1913,21 @@ async def solve_reasoning(
             "fenced ```python``` script printing `ANSWER: <exact_value>`; otherwise give a crisp derivation ending with "
             "`WINNER: A` or `WINNER: B` and `ANSWER: <exact_value>`."
         )
-        arb_res = await client.complete(
-            CallSpec(
-                messages=[
-                    {"role": "system", "content": shared_sys},
-                    {"role": "user", "content": arb_prompt},
-                ],
-                tag="reason_exec_arbiter",
-                max_tokens=3200,
-                temperature=0.0,
-                seed=909,
-                enable_thinking=True,
-                thinking_budget=1200,
-                loop_guard=True,
-            )
+        arb_spec = CallSpec(
+            messages=[
+                {"role": "system", "content": shared_sys},
+                {"role": "user", "content": arb_prompt},
+            ],
+            tag="reason_exec_arbiter",
+            max_tokens=3200,
+            temperature=0.0,
+            seed=909,
+            enable_thinking=True,
+            thinking_budget=1200,
+            loop_guard=True,
+        )
+        arb_res, arb_spec_code, arb_spec_task = await _complete_with_speculation(
+            arb_spec, sandbox_timeout_s, allow_speculative=True
         )
         arb_out = BranchOutcome(
             name="reason_exec_arbiter",
@@ -1810,7 +1941,7 @@ async def solve_reasoning(
         if arb_res.ok:
             code_arb = extract_python_code(arb_res.content)
             if code_arb:
-                await asyncio.to_thread(_execute_pal_outcome, arb_out, sandbox_timeout_s)
+                await _execute_pal_outcome_async(arb_out, sandbox_timeout_s, arb_spec_code, arb_spec_task)
                 if max_pal_repairs > 0 and not _is_valid_pal(arb_out):
                     await _repair_pal_outcome_inplace(
                         arb_out,
@@ -1820,10 +1951,13 @@ async def solve_reasoning(
                         seed=1909,
                     )
             else:
+                await _cancel_spec_task(arb_spec_task)
                 arb_out.kind = "analytical"
                 raw_arb = extract_answer_from_prose(arb_res.content)
                 arb_out.raw_answer = raw_arb
                 arb_out.norm_answer = normalize_answer(raw_arb)
+        else:
+            await _cancel_spec_task(arb_spec_task)
         trace.wave2_outcomes.append(arb_out)
 
         if _is_valid_any(arb_out):

@@ -11,6 +11,7 @@ from typing import Optional
 
 
 from .auto_forge import AutoForgeConfig, run_auto_forge
+from .climb import ClimbConfig, ClimbStrategy, format_climb_summary, run_climb
 from .client import TensorFoldClient
 from .code_forge import CodeForgeTrace
 from .dev_agent import run_dev_forge
@@ -93,6 +94,9 @@ def main(argv: Optional[list[str]] = None) -> None:
     p_solve.add_argument("--no-memory", action="store_true")
     p_solve.add_argument("--card-free", action="store_true", help="Bypass static prompt cards; use SkillForge JIT discovery + ACE/GEPA self-curated playbook")
     p_solve.add_argument("--active-probe", action="store_true", help="Allow model-directed live sandbox REPL API/environment probing before solving")
+    p_solve.add_argument("--stream", action="store_true", help="Stream SSE tokens from upstream for socket-level early-abort cancellation")
+    p_solve.add_argument("--speculative", action="store_true", help="Speculatively execute closed Python code fences in sandbox while streaming")
+    p_solve.add_argument("--adaptive", action="store_true", help="Enable difficulty-aware adaptive thinking budgets")
     p_solve.add_argument("--record-flywheel", action="store_true", help="Auto-record verified Wave-2 rescue pairs to ~/.cortheon/flywheel.jsonl")
     p_solve.add_argument("--flywheel-path", default=None, help="Optional custom JSONL path for --record-flywheel")
     p_solve.add_argument("-q", "--quiet", action="store_true", help="Suppress live per-slot progress lines on stderr")
@@ -104,9 +108,36 @@ def main(argv: Optional[list[str]] = None) -> None:
     p_proxy.add_argument("--host", default="127.0.0.1")
     p_proxy.add_argument("--port", type=int, default=18652)
     p_proxy.add_argument("--streams", type=int, default=4, help=_STREAMS_HELP)
+    p_proxy.add_argument("--stream", action="store_true", help="Stream upstream completions for instant socket cancellation and speculative execution")
+    p_proxy.add_argument("--adaptive", action="store_true", help="Enable difficulty-aware adaptive thinking budgets")
     p_proxy.add_argument("--no-auto-rescue", action="store_true", help="Disable automatic B=3 death-spiral rescue on tool-calling loops")
     p_proxy.add_argument("--record-flywheel", action="store_true", help="Auto-record verified Wave-2 rescue pairs to ~/.cortheon/flywheel.jsonl")
     p_proxy.add_argument("--flywheel-path", default=None, help="Optional custom JSONL path for --record-flywheel")
+
+    p_climb = sub.add_parser(
+        "climb",
+        help="Closed-loop Pareto hill-climber: train failure mining -> ACE/runtime/LoRA mutations -> frozen holdout gate",
+    )
+    p_climb.add_argument("--suite", default="builtin:smoke", help="Benchmark suite JSON/JSONL path or 'builtin:smoke'")
+    p_climb.add_argument("--url", default="http://127.0.0.1:8080/v1", help="OpenAI-compatible backend URL")
+    p_climb.add_argument("--model", default=None, help="Optional model ID or alias override")
+    p_climb.add_argument("--api-key", default=None, help="Optional Bearer API key")
+    p_climb.add_argument("--iters", type=int, default=4, help="Maximum hill-climbing iterations (default: 4)")
+    p_climb.add_argument("--candidates", type=int, default=3, help="Max candidate mutations evaluated per iteration")
+    p_climb.add_argument("--patience", type=int, default=2, help="Stop early after N non-improving iterations")
+    p_climb.add_argument("--holdout", type=float, default=0.4, help="Holdout split fraction when tasks have no explicit split")
+    p_climb.add_argument("--seed", type=int, default=42, help="Deterministic train/holdout split seed")
+    p_climb.add_argument("--streams", type=int, default=4, help="Initial champion stream width (default: 4)")
+    p_climb.add_argument("--stream", action="store_true", help="Start champion with SSE streaming enabled")
+    p_climb.add_argument("--speculative", action="store_true", help="Start champion with speculative sandbox execution enabled")
+    p_climb.add_argument("--adaptive", action="store_true", help="Start champion with adaptive compute budgets enabled")
+    p_climb.add_argument("--work-dir", default=".cortheon/climb", help="Directory for atomic ledger, champion JSON, and flywheel.jsonl")
+    p_climb.add_argument("--out", default=None, help="Optional output path for final ClimbReceipt JSON")
+    p_climb.add_argument("--trainer-cmd", default=None, help="Optional local LoRA trainer command with {train_jsonl} and {out_dir}")
+    p_climb.add_argument("--max-regressions", type=int, default=0, help="Max allowed holdout regressions (default: 0)")
+    p_climb.add_argument("--require-significance", action="store_true", help="Require exact McNemar p <= 0.05 for accuracy promotion")
+    p_climb.add_argument("--json", dest="as_json", action="store_true", help="Print full ClimbReceipt JSON")
+    p_climb.add_argument("-q", "--quiet", action="store_true", help="Suppress live progress lines on stderr")
 
     p_show = sub.add_parser("showdown", help="Run a live 60-second Vanilla vs Cortheon knockout on your local model")
     p_show.add_argument("--url", default="http://127.0.0.1:8080/v1")
@@ -614,8 +645,45 @@ def main(argv: Optional[list[str]] = None) -> None:
             record_flywheel=args.record_flywheel,
             flywheel_path=Path(args.flywheel_path) if args.flywheel_path else None,
             cockpit_url=f"http://{cockpit_host}:{args.port}/ui",
+            stream=bool(args.stream),
+            adaptive_compute=bool(args.adaptive),
         )
         uvicorn.run(app, host=args.host, port=args.port)
+        return
+
+    if args.cmd == "climb":
+        async def _run_climb() -> None:
+            _, on_event = make_progress_callback(quiet=args.quiet)
+            init_strat = ClimbStrategy(
+                streams=args.streams,
+                stream=bool(args.stream),
+                speculative=bool(args.speculative),
+                adaptive_compute=bool(args.adaptive),
+                label="baseline",
+            )
+            cfg = ClimbConfig(
+                base_url=args.url,
+                model=args.model,
+                api_key=args.api_key,
+                max_iters=args.iters,
+                candidates_per_iter=args.candidates,
+                patience=args.patience,
+                holdout_fraction=args.holdout,
+                split_seed=args.seed,
+                work_dir=Path(args.work_dir),
+                out_path=Path(args.out) if args.out else None,
+                max_regressions=args.max_regressions,
+                require_significance=bool(args.require_significance),
+                trainer_cmd=args.trainer_cmd,
+                initial_strategy=init_strat,
+            )
+            receipt = await run_climb(args.suite, cfg, on_event=on_event)
+            if args.as_json:
+                print(json.dumps(receipt.to_dict(), indent=2))
+            else:
+                print(format_climb_summary(receipt))
+
+        asyncio.run(_run_climb())
         return
 
     if args.cmd == "showdown":
@@ -867,6 +935,9 @@ def main(argv: Optional[list[str]] = None) -> None:
                 enable_memory=not args.no_memory,
                 card_free=bool(args.card_free),
                 active_repl_probe=bool(args.active_probe),
+                stream=bool(args.stream or args.speculative),
+                speculative=bool(args.speculative) if args.speculative else None,
+                adaptive_compute=bool(args.adaptive),
                 record_flywheel=args.record_flywheel,
                 flywheel_path=Path(args.flywheel_path) if args.flywheel_path else None,
             )

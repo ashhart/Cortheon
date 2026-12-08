@@ -13,7 +13,7 @@ import re
 import time
 from dataclasses import dataclass, field
 from itertools import combinations
-from typing import Any, Iterator, Optional
+from typing import Any, Callable, Iterator, Optional
 from urllib.parse import urlparse
 
 import httpx
@@ -207,12 +207,14 @@ class TensorFoldClient:
         api_key: Optional[str] = None,
         timeout_s: float = 360.0,
         max_parallel: int = 8,
+        stream: bool = False,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.requested_model = model
         self.api_key = api_key
         self.timeout_s = timeout_s
         self.max_parallel = max_parallel
+        self.stream = bool(stream)
         self._sem = asyncio.Semaphore(max_parallel)
         self._caps: Optional[ModelCapabilities] = None
         # Adaptive runtime flags for generic OpenAI-compatible backends (oMLX, vLLM, SGLang, llama.cpp, Ollama, LM Studio)
@@ -220,6 +222,7 @@ class TensorFoldClient:
         self._reasoning_token_floor: int = 0
         self._chat_template_kwargs_rejected: bool = False
         self._reasoning_effort_rejected: bool = False
+        self._stream_options_rejected: bool = False
         # llama-server (`owned_by=llamacpp`) hard-caps reasoning via reasoning_budget_tokens.
         # Older builds reject that field; once seen, fall back to soft effort + max_tokens headroom.
         self._is_llamacpp: bool = False
@@ -626,35 +629,219 @@ class TensorFoldClient:
         finish_reason = str(choice.get("finish_reason") or "stop")
         return content, reasoning, finish_reason, prompt_tok, comp_tok, cached_tok, reason_tok
 
-    async def complete(self, spec: CallSpec) -> CompletionResult:
+    async def _post_stream_with_fallback(
+        self,
+        payload: dict[str, Any],
+        *,
+        on_content: Optional[Callable[[str], None]] = None,
+    ) -> tuple[Optional[tuple[str, str, str, int, int, int, int]], Optional[str], dict[str, Any]]:
+        """SSE streaming POST with optional-field fallback, true socket-close abort, and partial-token tracking."""
+        base_payload = dict(payload)
+        base_payload["stream"] = True
+        if not getattr(self, "_stream_options_rejected", False):
+            base_payload["stream_options"] = {"include_usage": True}
+
+        budget = ("reasoning_budget_tokens",)
+        grammar = ("response_format", "guided_choice", "grammar_budget")
+        thinking = ("chat_template_kwargs", "reasoning_effort")
+        groups = [tuple(key for key in group if key in base_payload) for group in (budget, grammar, thinking)]
+        groups = [group for group in groups if group]
+        if budget[0] in base_payload:
+            base_removals = [
+                tuple(key for group in subset for key in group)
+                for size in range(1, len(groups) + 1)
+                for subset in combinations(groups, size)
+            ]
+        else:
+            base_removals = [
+                tuple(key for group in groups[:size] for key in group) for size in range(1, len(groups) + 1)
+            ]
+
+        removals: list[tuple[str, ...]] = [()]
+        if "stream_options" in base_payload:
+            removals.append(("stream_options",))
+            removals.extend(base_removals)
+            for rem in base_removals:
+                removals.append(("stream_options", *rem))
+        else:
+            removals.extend(base_removals)
+
+        first_err = ""
+        last_status = 0
+        last_err_text = ""
+        sent: dict[str, Any] = base_payload
+        for removed in removals:
+            sent = {key: value for key, value in base_payload.items() if key not in removed}
+            if "reasoning_budget_tokens" in removed:
+                sent["max_tokens"] = self._max_tokens_with_reasoning_headroom(sent["max_tokens"])
+
+            content_parts: list[str] = []
+            reasoning_parts: list[str] = []
+            finish_reason = "stop"
+            prompt_tok = 0
+            comp_tok = 0
+            cached_tok = 0
+            reason_tok = 0
+            observed_chunks = 0
+            stream_err: Optional[str] = None
+
+            try:
+                async with self._http.stream("POST", f"{self.base_url}/chat/completions", json=sent) as resp:
+                    if resp.status_code != 200:
+                        raw_body = (await resp.aread()).decode("utf-8", errors="replace")
+                        last_status = resp.status_code
+                        last_err_text = raw_body[:300]
+                        if not first_err:
+                            first_err = raw_body[:400]
+                        if resp.status_code not in (400, 422):
+                            break
+                        continue
+
+                    if "stream_options" in removed:
+                        self._stream_options_rejected = True
+                    if "reasoning_budget_tokens" in removed:
+                        self._reasoning_budget_tokens_rejected = True
+                    transient_effort_err = self._is_effort_value_or_conflict_error(first_err)
+                    if "chat_template_kwargs" in removed and not transient_effort_err:
+                        self._chat_template_kwargs_rejected = True
+                    if "reasoning_effort" in removed and not transient_effort_err:
+                        self._reasoning_effort_rejected = True
+
+                    ctype = (resp.headers.get("content-type") or "").lower()
+                    if "application/json" in ctype and "text/event-stream" not in ctype:
+                        raw_json = json.loads((await resp.aread()).decode("utf-8", errors="replace"))
+                        parsed = self._parse_completion_json(raw_json)
+                        if on_content is not None and parsed[0]:
+                            try:
+                                on_content(parsed[0])
+                            except Exception:
+                                pass
+                        return parsed, None, sent
+
+                    async for raw_line in resp.aiter_lines():
+                        line = raw_line.strip()
+                        if not line or line.startswith(":"):
+                            continue
+                        if not line.startswith("data:"):
+                            continue
+                        data_str = line[5:].strip()
+                        if not data_str:
+                            continue
+                        if data_str == "[DONE]":
+                            break
+                        try:
+                            chunk = json.loads(data_str)
+                        except json.JSONDecodeError:
+                            continue
+                        if not isinstance(chunk, dict):
+                            continue
+                        if chunk.get("error"):
+                            stream_err = str(chunk["error"])[:300]
+                            break
+                        usage = chunk.get("usage")
+                        if isinstance(usage, dict):
+                            prompt_tok = int(usage.get("prompt_tokens") or prompt_tok)
+                            comp_tok = int(usage.get("completion_tokens") or comp_tok)
+                            p_det = usage.get("prompt_tokens_details") or {}
+                            c_det = usage.get("completion_tokens_details") or {}
+                            cached_tok = int(p_det.get("cached_tokens") or cached_tok)
+                            reason_tok = int(c_det.get("reasoning_tokens") or reason_tok)
+                        choices = chunk.get("choices") or []
+                        if not choices:
+                            continue
+                        ch = choices[0] if isinstance(choices[0], dict) else {}
+                        delta = ch.get("delta") or {}
+                        if isinstance(delta, dict):
+                            c_piece = delta.get("content") or ""
+                            r_piece = (delta.get("reasoning_content") or "") or (delta.get("reasoning") or "")
+                            if c_piece:
+                                content_parts.append(str(c_piece))
+                                observed_chunks += 1
+                                if on_content is not None:
+                                    try:
+                                        on_content("".join(content_parts))
+                                    except Exception:
+                                        pass
+                            if r_piece:
+                                reasoning_parts.append(str(r_piece))
+                                if not c_piece:
+                                    observed_chunks += 1
+                        if ch.get("finish_reason"):
+                            finish_reason = str(ch["finish_reason"])
+            except asyncio.CancelledError:
+                partial_tok = comp_tok if comp_tok > 0 else observed_chunks
+                self._record_cancelled_call(partial_completion_tokens=partial_tok)
+                raise
+            except Exception as exc:
+                return None, str(exc), sent
+
+            if stream_err:
+                return None, stream_err, sent
+            return (
+                "".join(content_parts),
+                "".join(reasoning_parts),
+                finish_reason,
+                prompt_tok,
+                comp_tok,
+                cached_tok,
+                reason_tok,
+            ), None, sent
+
+        return None, f"HTTP {last_status}: {last_err_text}", sent
+
+    async def complete(
+        self,
+        spec: CallSpec,
+        *,
+        stream: Optional[bool] = None,
+        on_content: Optional[Callable[[str], None]] = None,
+    ) -> CompletionResult:
         await self.probe()
         caps = self.caps
         payload = self._build_payload(spec)
+        use_stream = self.stream if stream is None else bool(stream)
         async with self._sem:
             t0 = time.perf_counter()
-            try:
-                resp, err, payload = await self._post_with_fallback(payload)
-            except asyncio.CancelledError:
-                self._record_cancelled_call()
-                raise
-            dt = time.perf_counter() - t0
-            if resp is None:
-                return CompletionResult(
-                    content="",
-                    reasoning="",
-                    finish_reason="error",
-                    prompt_tokens=0,
-                    completion_tokens=0,
-                    reasoning_tokens=0,
-                    cached_tokens=0,
-                    latency_s=dt,
-                    raw_error=err,
-                    tag=spec.tag,
+            if use_stream:
+                parsed, err, payload = await self._post_stream_with_fallback(payload, on_content=on_content)
+                dt = time.perf_counter() - t0
+                if parsed is None:
+                    return CompletionResult(
+                        content="",
+                        reasoning="",
+                        finish_reason="error",
+                        prompt_tokens=0,
+                        completion_tokens=0,
+                        reasoning_tokens=0,
+                        cached_tokens=0,
+                        latency_s=dt,
+                        raw_error=err,
+                        tag=spec.tag,
+                    )
+                content, reasoning, finish_reason, prompt_tok, comp_tok, cached_tok, reason_tok = parsed
+            else:
+                try:
+                    resp, err, payload = await self._post_with_fallback(payload)
+                except asyncio.CancelledError:
+                    self._record_cancelled_call()
+                    raise
+                dt = time.perf_counter() - t0
+                if resp is None:
+                    return CompletionResult(
+                        content="",
+                        reasoning="",
+                        finish_reason="error",
+                        prompt_tokens=0,
+                        completion_tokens=0,
+                        reasoning_tokens=0,
+                        cached_tokens=0,
+                        latency_s=dt,
+                        raw_error=err,
+                        tag=spec.tag,
+                    )
+                content, reasoning, finish_reason, prompt_tok, comp_tok, cached_tok, reason_tok = (
+                    self._parse_completion_json(resp.json())
                 )
-
-            content, reasoning, finish_reason, prompt_tok, comp_tok, cached_tok, reason_tok = (
-                self._parse_completion_json(resp.json())
-            )
             self._record_usage(prompt_tok, comp_tok, cached_tok, reason_tok)
 
             if reason_tok > 0 or bool(reasoning):
@@ -724,24 +911,42 @@ class TensorFoldClient:
                     retry_payload["max_tokens"] = next_max
 
                 if retry_payload is not None:
-                    try:
-                        resp2, _, _ = await self._post_with_fallback(retry_payload)
-                    except asyncio.CancelledError:
-                        self._record_cancelled_call()
-                        raise
-                    dt = time.perf_counter() - t0
-                    if resp2 is not None:
-                        c2, r2, fr2, pt2, ct2, cat2, rt2 = self._parse_completion_json(resp2.json())
-                        self._record_usage(pt2, ct2, cat2, rt2)
-                        prompt_tok += pt2
-                        comp_tok += ct2
-                        cached_tok += cat2
-                        reason_tok += rt2
-                        if c2.strip():
-                            content = c2
-                            finish_reason = fr2
-                        if r2 and not reasoning:
-                            reasoning = r2
+                    retry_payload.pop("stream", None)
+                    retry_payload.pop("stream_options", None)
+                    if use_stream:
+                        parsed2, _, _ = await self._post_stream_with_fallback(retry_payload, on_content=on_content)
+                        dt = time.perf_counter() - t0
+                        if parsed2 is not None:
+                            c2, r2, fr2, pt2, ct2, cat2, rt2 = parsed2
+                            self._record_usage(pt2, ct2, cat2, rt2)
+                            prompt_tok += pt2
+                            comp_tok += ct2
+                            cached_tok += cat2
+                            reason_tok += rt2
+                            if c2.strip():
+                                content = c2
+                                finish_reason = fr2
+                            if r2 and not reasoning:
+                                reasoning = r2
+                    else:
+                        try:
+                            resp2, _, _ = await self._post_with_fallback(retry_payload)
+                        except asyncio.CancelledError:
+                            self._record_cancelled_call()
+                            raise
+                        dt = time.perf_counter() - t0
+                        if resp2 is not None:
+                            c2, r2, fr2, pt2, ct2, cat2, rt2 = self._parse_completion_json(resp2.json())
+                            self._record_usage(pt2, ct2, cat2, rt2)
+                            prompt_tok += pt2
+                            comp_tok += ct2
+                            cached_tok += cat2
+                            reason_tok += rt2
+                            if c2.strip():
+                                content = c2
+                                finish_reason = fr2
+                            if r2 and not reasoning:
+                                reasoning = r2
 
             if content and spec.json_schema is None and spec.guided_choice is None:
                 from .stray_rescue import rescue_stray_tool_calls

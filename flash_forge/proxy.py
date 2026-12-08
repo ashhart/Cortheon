@@ -138,6 +138,9 @@ def _format_reply_and_meta(result: Any) -> tuple[str, dict[str, Any]]:
     )
     if partial_tok > 0:
         meta["partial_completion_tokens"] = partial_tok
+    spec_hits = int(getattr(result, "spec_hits", 0) or 0)
+    if spec_hits > 0:
+        meta["spec_hits"] = spec_hits
     return reply_text, meta
 
 
@@ -210,6 +213,8 @@ def create_app(
     record_flywheel: bool = False,
     flywheel_path: Optional[Any] = None,
     cockpit_url: Optional[str] = None,
+    stream: bool = False,
+    adaptive_compute: bool = False,
 ) -> FastAPI:
     forge_default: Optional[FlashForge] = None
     forge_deep: Optional[FlashForge] = None
@@ -250,6 +255,8 @@ def create_app(
                     deep=False,
                     record_flywheel=record_flywheel,
                     flywheel_path=flywheel_path,
+                    stream=stream,
+                    adaptive_compute=adaptive_compute,
                 )
             )
         if forge_deep is None:
@@ -262,6 +269,8 @@ def create_app(
                     deep=True,
                     record_flywheel=record_flywheel,
                     flywheel_path=flywheel_path,
+                    stream=stream,
+                    adaptive_compute=adaptive_compute,
                 )
             )
         return forge_default, forge_deep

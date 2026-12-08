@@ -388,6 +388,34 @@ def format_event(event: dict[str, Any], *, use_color: bool = False) -> str:
             return _format_escalated(ev, use_color)
         if etype == "bug_proven":
             return _format_bug_proven(ev, use_color)
+        if etype == "climb_start":
+            prefix = _paint("[cortheon]", use_color, _Ansi.CYAN, _Ansi.BOLD)
+            suite = _sanitize_inline(ev.get("suite"), 64) or "suite"
+            return (
+                f"{prefix} climb: starting on {suite} "
+                f"(train={ev.get('train', 0)}, holdout={ev.get('holdout', 0)}, iters={ev.get('max_iters', 0)})"
+            )
+        if etype == "climb_promote":
+            prefix = _paint("[cortheon]", use_color, _Ansi.GREEN, _Ansi.BOLD)
+            badge = _paint("PROMOTED", use_color, _Ansi.GREEN, _Ansi.BOLD)
+            label = _sanitize_inline(ev.get("label"), 48) or "candidate"
+            reason = _sanitize_inline(ev.get("reason"), 110)
+            return f"{prefix} climb[iter {ev.get('iteration', '?')}]: {badge} {label} — {reason}"
+        if etype == "climb_reject":
+            prefix = _paint("[cortheon]", use_color, _Ansi.DIM)
+            badge = _paint("REJECTED", use_color, _Ansi.YELLOW)
+            label = _sanitize_inline(ev.get("label"), 48) or "candidate"
+            decision = _sanitize_inline(ev.get("decision"), 40)
+            return f"{prefix} climb[iter {ev.get('iteration', '?')}]: {badge} {label} ({decision})"
+        if etype == "climb_done":
+            prefix = _paint("[cortheon]", use_color, _Ansi.CYAN, _Ansi.BOLD)
+            b_acc = _coerce_float(ev.get("baseline_acc")) or 0.0
+            c_acc = _coerce_float(ev.get("champion_acc")) or 0.0
+            wall = _coerce_float(ev.get("wall_s")) or 0.0
+            return (
+                f"{prefix} climb: done in {wall:.1f}s | holdout {b_acc * 100:.1f}% -> {c_acc * 100:.1f}% "
+                f"(promoted={ev.get('promoted', 0)}, rejected={ev.get('rejected', 0)})"
+            )
         if etype == "done":
             return _format_done(ev, use_color)
         return _format_generic(ev, use_color)

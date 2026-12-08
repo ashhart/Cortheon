@@ -30,6 +30,7 @@ import sys
 import time
 import uuid
 from dataclasses import asdict, is_dataclass
+from pathlib import Path
 from typing import Any, Awaitable, BinaryIO, Callable, Optional
 
 from .client import CallSpec, TensorFoldClient
@@ -381,6 +382,32 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
                 "url": {"type": "string"},
             },
             "required": ["repo_path"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "cortheon_climb",
+        "description": (
+            "Run Cortheon's closed-loop zero-weight Pareto hill-climber (`cortheon climb`) over `builtin:smoke` "
+            "or a local JSON/JSONL benchmark suite: mines train failures/rescues into counterexample-guided ACE "
+            "rules and runtime mutations, and promotes candidates ONLY on strict holdout Pareto gains."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "suite": {
+                    "type": "string",
+                    "default": "builtin:smoke",
+                    "description": "Suite reference: 'builtin:smoke' or path to a local .json/.jsonl task suite.",
+                },
+                "max_iters": {"type": "integer", "minimum": 1, "maximum": 10, "default": 3},
+                "candidates_per_iter": {"type": "integer", "minimum": 1, "maximum": 6, "default": 2},
+                "streams": {"type": "integer", "enum": [2, 4, 8], "default": 4},
+                "stream": {"type": "boolean", "default": True},
+                "speculative": {"type": "boolean", "default": True},
+                "adaptive_compute": {"type": "boolean", "default": False},
+                "url": {"type": "string"},
+            },
             "additionalProperties": False,
         },
     },
@@ -1176,6 +1203,56 @@ class MCPServer:
                 "url": self._resolve_url(url),
             }
 
+        if tool_name == "cortheon_climb":
+            allowed_keys = {
+                "suite",
+                "max_iters",
+                "candidates_per_iter",
+                "streams",
+                "stream",
+                "speculative",
+                "adaptive_compute",
+                "url",
+            }
+            extra_keys = sorted(set(args.keys()) - allowed_keys)
+            if extra_keys:
+                raise ValueError(f"cortheon_climb received unsupported parameter(s): {', '.join(extra_keys)}")
+            suite = args.get("suite", "builtin:smoke")
+            if not isinstance(suite, str) or not suite.strip():
+                raise ValueError("cortheon_climb 'suite' must be a non-empty string")
+            suite = suite.strip()
+            if suite != "builtin:smoke":
+                sp = Path(suite)
+                if sp.suffix.lower() not in (".json", ".jsonl"):
+                    raise ValueError("cortheon_climb 'suite' file must have .json or .jsonl extension")
+                if not sp.is_file():
+                    raise ValueError(f"cortheon_climb 'suite' file not found: {suite}")
+            max_iters = args.get("max_iters", 3)
+            if isinstance(max_iters, bool) or not isinstance(max_iters, int) or not (1 <= max_iters <= 10):
+                raise ValueError("cortheon_climb 'max_iters' must be an integer between 1 and 10")
+            cands = args.get("candidates_per_iter", 2)
+            if isinstance(cands, bool) or not isinstance(cands, int) or not (1 <= cands <= 6):
+                raise ValueError("cortheon_climb 'candidates_per_iter' must be an integer between 1 and 6")
+            streams = args.get("streams", 4)
+            if isinstance(streams, bool) or streams not in (2, 4, 8):
+                raise ValueError("cortheon_climb 'streams' must be 2, 4, or 8")
+            for bfield in ("stream", "speculative", "adaptive_compute"):
+                if bfield in args and not isinstance(args[bfield], bool):
+                    raise ValueError(f"cortheon_climb '{bfield}' must be a boolean")
+            url = args.get("url")
+            if url is not None and (not isinstance(url, str) or not url.strip()):
+                raise ValueError("cortheon_climb 'url' must be a non-empty string when provided")
+            return {
+                "suite": suite,
+                "max_iters": max_iters,
+                "candidates_per_iter": cands,
+                "streams": streams,
+                "stream": bool(args.get("stream", True)),
+                "speculative": bool(args.get("speculative", True)),
+                "adaptive_compute": bool(args.get("adaptive_compute", False)),
+                "url": self._resolve_url(url),
+            }
+
         raise ValueError(f"Unknown tool: {tool_name}")
 
     async def _dispatch_tool(
@@ -1393,6 +1470,30 @@ class MCPServer:
                 return rep.to_dict()
             finally:
                 await client.close()
+
+        if tool_name == "cortheon_climb":
+            import tempfile
+            from .climb import ClimbConfig, ClimbStrategy, run_climb
+
+            with tempfile.TemporaryDirectory(prefix="cortheon_mcp_climb_") as tmp_dir:
+                cfg = ClimbConfig(
+                    base_url=args["url"],
+                    model=self.model,
+                    api_key=self.api_key,
+                    max_iters=args["max_iters"],
+                    candidates_per_iter=args["candidates_per_iter"],
+                    work_dir=Path(tmp_dir),
+                    trainer_cmd=None,  # MCP never executes arbitrary external trainer shells
+                    initial_strategy=ClimbStrategy(
+                        streams=args["streams"],
+                        stream=args["stream"],
+                        speculative=args["speculative"],
+                        adaptive_compute=args["adaptive_compute"],
+                        label="baseline",
+                    ),
+                )
+                receipt = await run_climb(args["suite"], cfg, on_event=on_event)
+                return receipt.to_dict()
 
         raise ValueError(f"Unknown tool: {tool_name}")
 

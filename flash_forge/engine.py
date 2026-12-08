@@ -40,6 +40,11 @@ class ForgeConfig:
     card_free: bool = False
     active_repl_probe: bool = False
     playbook_path: Optional[Path] = None
+    stream: bool = False
+    speculative: Optional[bool] = None
+    adaptive_compute: bool = False
+    max_pal_repairs: int = 1
+    extra_rules: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -56,6 +61,7 @@ class ForgeResult:
     cancelled_calls: int = 0
     usage_complete: bool = True
     partial_completion_tokens: int = 0
+    spec_hits: int = 0
 
 
 SolveResult = ForgeResult
@@ -228,6 +234,7 @@ class FlashForge:
             model=self.config.model,
             api_key=self.config.api_key,
             max_parallel=max(8, self.config.num_streams),
+            stream=self.config.stream,
         )
         self.referee_client = (
             TensorFoldClient(base_url=self.config.referee_url, api_key=self.config.api_key)
@@ -568,9 +575,13 @@ class FlashForge:
             num_wave1_streams=self.config.num_streams,
             sandbox_timeout_s=self.config.sandbox_timeout_s,
             deep=self.config.deep,
+            max_pal_repairs=self.config.max_pal_repairs,
             skill_forge=self.skill_forge if self.config.enable_skill_forge else None,
             card_free=self.config.card_free,
             active_repl_probe=self.config.active_repl_probe,
+            speculative=self.config.speculative,
+            adaptive_compute=self.config.adaptive_compute,
+            extra_rules=self.config.extra_rules,
             on_event=on_event,
         )
         if self.config.enable_skill_forge and rtrace.used_bullet_ids:
@@ -614,6 +625,7 @@ class FlashForge:
             cancelled_calls=cancelled,
             usage_complete=complete,
             partial_completion_tokens=partial,
+            spec_hits=int(getattr(rtrace, "spec_hits", 0) or 0),
         )
 
     async def solve_repo_file(

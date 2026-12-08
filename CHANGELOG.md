@@ -5,6 +5,17 @@ All notable changes to Cortheon are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **Streaming Cancellation, Speculative Sandbox Execution & Adaptive Compute (`flash_forge/client.py`, `flash_forge/reason_forge.py`, `flash_forge/engine.py`, `flash_forge/proxy.py`, `flash_forge/cli.py`):**
+  - Added SSE streaming (`TensorFoldClient(..., stream=True)`, `--stream` on `cortheon solve` / `cortheon proxy` / `cortheon climb`) with automatic `stream_options` fallback, immediate socket-level cancellation on `asyncio.CancelledError`, and exact `partial_completion_tokens` accounting on cancelled calls.
+  - Added speculative background sandbox execution (`--speculative` / `speculative=True`) inside `ReasonForge` (`Stage-1A`, `Stage-1B`, `Wave-2`, `Wave-3`, inline TIR self-repair, and Stage-4 arbiter), launching sandbox verification as soon as a fenced Python block closes while trailing prose still streams (`trace.spec_hits`, `ForgeResult.spec_hits`).
+  - Added zero-LLM difficulty-aware adaptive compute allocation (`--adaptive` / `adaptive_compute=True`) that tightens thinking budgets on easy tasks and scales budgets up automatically on competition/hard tasks.
+- **Closed-Loop Pareto Hill-Climber (`cortheon climb`, `flash_forge/climb.py`, SDK `cortheon.run_climb`, MCP `cortheon_climb`):**
+  - Unifies `FlashForge`, `SkillForge` (`reflect_trace_delta` + `audit_bullet_hygiene`), `flywheel.jsonl`, and `Evolve v2` (`export_weighted_curriculum` + exact McNemar/Wilson stats) into an automated train->mutate->holdout-gate loop with deterministic anti-leakage `train`/`holdout` splits and a built-in `builtin:smoke` suite.
+  - Enforces a fail-closed multi-objective Pareto gate (`compare_pareto`) that rejects regressions, rejects noisy churn, and blocks fake token-efficiency wins when `usage_complete_rate < 1.0`, while persisting atomic crash-resumable `climb_ledger.json`, `champion_strategy.json`, PII-scrubbed `flywheel.jsonl`, and `ClimbReceipt` artifacts.
+
 ## [2.11.0] - 2026-12-08
 
 ### Added

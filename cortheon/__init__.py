@@ -3,6 +3,22 @@
 __version__ = "2.11.0"
 
 from flash_forge.auto_forge import AutoForgeConfig, AutoForgeResult, run_auto_forge
+from flash_forge.climb import (
+    CandidateEval,
+    ClimbConfig,
+    ClimbLedger,
+    ClimbReceipt,
+    ClimbStep,
+    ClimbStrategy,
+    ClimbTask,
+    ParetoVerdict,
+    TaskOutcome,
+    compare_pareto,
+    format_climb_summary,
+    load_climb_suite,
+    run_climb,
+    split_train_holdout,
+)
 
 from flash_forge.client import CompletionResult, ModelCapabilities, TensorFoldClient, UsageScope
 from flash_forge.code_forge import CodeCandidate, CodeForgeTrace, check_python_hygiene, detect_target_language
@@ -210,4 +226,18 @@ __all__ = [
     "probe_live_scaling",
     "StrayRescueResult",
     "rescue_stray_tool_calls",
+    "CandidateEval",
+    "ClimbConfig",
+    "ClimbLedger",
+    "ClimbReceipt",
+    "ClimbStep",
+    "ClimbStrategy",
+    "ClimbTask",
+    "ParetoVerdict",
+    "TaskOutcome",
+    "compare_pareto",
+    "format_climb_summary",
+    "load_climb_suite",
+    "run_climb",
+    "split_train_holdout",
 ]

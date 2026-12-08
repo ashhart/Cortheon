@@ -439,6 +439,7 @@ def test_mcp_protocol_lifecycle_tools_list_and_error_handling():
         "cortheon_discover",
         "cortheon_god",
         "cortheon_auto",
+        "cortheon_climb",
     }
     assert "prompt" in tools["cortheon_verify"]["inputSchema"]["required"]
     assert "repo_path" in tools["cortheon_guard"]["inputSchema"]["required"]
@@ -697,7 +698,7 @@ def test_mcp_stdio_dual_framing_ndjson_and_content_length():
     assert msg1["id"] == "utf8—✅"
     assert msg1["result"]["protocolVersion"] == "2025-03-26"
     assert msg2["id"] == 99
-    assert len(msg2["result"]["tools"]) == 7
+    assert len(msg2["result"]["tools"]) == 8
 
 
 def test_guard_untracked_file_preexisting_bug_and_lgtm_prose_trap(tmp_path: Path):
@@ -844,7 +845,7 @@ def test_mcp_stdio_real_subprocess_handshake():
         assert len(lines) == 3
         r_init, r_list, r_ping = (json.loads(ln.decode("utf-8")) for ln in lines)
         assert r_init["result"]["serverInfo"]["name"] == "cortheon"
-        assert len(r_list["result"]["tools"]) == 7
+        assert len(r_list["result"]["tools"]) == 8
         assert r_ping["result"] == {}
     finally:
         if proc.poll() is None:
