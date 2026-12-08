@@ -345,5 +345,5 @@ def test_card_free_reason_forge_bypasses_static_cards_and_mcp_discover(tmp_path:
     cli_main(["skills", "discover", "--repo", str(tmp_path), "--json"])
     cli_out = json.loads(capsys.readouterr().out)
     assert "python_version" in cli_out
-    assert cortheon.__version__ == "2.10.0"
+    assert cortheon.__version__ == "2.11.0"
     assert hasattr(cortheon, "SkillForge")

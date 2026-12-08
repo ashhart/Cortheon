@@ -5,12 +5,19 @@ All notable changes to Cortheon are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.11.0] - 2026-12-08
+
+### Added
+- **First-Class Qwen4 Compatibility (Python & Rust Clients, [#24](https://github.com/ashhart/Cortheon/pull/24) by `@Droptops`):**
+  - Detects `qwen4` model IDs as reasoners, maps budgets/efforts strictly to Qwen4's `{xhigh, high, low, off}` effort set (never sending `medium`/`minimal`), avoids poisoning persistent `reasoning_effort`/`chat_template_kwargs` rejection flags on transient effort-value or conflict HTTP 400s, strips conflicting thinking-on `reasoning_effort` on `enable_thinking=false` calls, falls back from empty `reasoning_content: ""` to `reasoning`, and supports Qwen4 `--sampling-json` overrides (`presence_penalty`, `repetition_penalty`, `chat_template_kwargs`).
+- **Full ReasonForge v5 Port & Upstream Client Parity in `cortheon-rs` ([#24](https://github.com/ashhart/Cortheon/pull/24) by `@Droptops`):**
+  - Ported Stage-1A Fast Pair, inline zero-anchoring TIR self-repair (`--max-pal-repairs`), Stage-1B streaming early-abort, unanchored Wave-2 falsifiers, Wave-3 numeric/deep recovery, the 1-call Executable Verification Arbiter, v5 format/bounds validation, live sandbox package hints, and Rust client parity (exact TensorFold capability keys, loopback no-proxy, `llama.cpp` `reasoning_budget_tokens` with headroom fallback, model alias selection, and `cancelled_calls` in `Stats::snapshot()`).
+  - Un-ignored both `reasonforge_v5_solver_parity` and `reasonforge_v5_all_aime_arms_parity` in `rust/tests/solver_parity.rs` (`50/50` Rust tests passing, `0` ignored).
 
 ### Fixed
 - **Per-Solve Usage Isolation for Concurrent Requests ([#21](https://github.com/ashhart/Cortheon/issues/21), reported by `@DonnieFi`):** Added `contextvars`-scoped `UsageScope` (`TensorFoldClient.usage_scope()`) so concurrent `FlashForge.solve()` / `solve_repo_file()` / proxy requests and all child `asyncio` tasks report isolated per-solve token & call counts while sharing one pooled `TensorFoldClient` and semaphore.
 - **Explicit Model Override Matching & Fail-Closed Probing ([#22](https://github.com/ashhart/Cortheon/issues/22), reported by `@DonnieFi`):** `TensorFoldClient.probe()` now matches explicit `model` overrides against exact `/v1/models` `id` first, then advertised `aliases`/`alias`, and raises `RuntimeError` listing available models/aliases instead of silently falling back to `data[0]`. Also exposed `--model` on `cortheon proxy`.
-- **Incomplete-Usage Telemetry for Cancelled In-Flight Calls ([#23](https://github.com/ashhart/Cortheon/issues/23), reported by `@DonnieFi`):** Track genuinely cancelled in-flight inference calls (`cancelled_calls`, `usage_complete`, and optional `partial_completion_tokens`) across `TensorFoldClient`, `ReasonForgeTrace`, `ForgeResult`, proxy `x_flash_forge` (OpenAI JSON/SSE + Anthropic), Cockpit records, and MCP `cortheon_verify`, while keeping semaphore-queued cancellations and unlaunched Stage-1B branches flagged as complete.
+- **Incomplete-Usage Telemetry for Cancelled In-Flight Calls ([#23](https://github.com/ashhart/Cortheon/issues/23), reported by `@DonnieFi`):** Track genuinely cancelled in-flight inference calls (`cancelled_calls`, `usage_complete`, and optional `partial_completion_tokens`) across `TensorFoldClient`, `ReasonForgeTrace`, `ForgeResult`, proxy `x_flash_forge` (OpenAI JSON/SSE + Anthropic), Cockpit records, MCP `cortheon_verify`, and `cortheon-rs`, while keeping semaphore-queued cancellations and unlaunched Stage-1B branches flagged as complete.
 
 ## [2.10.0] - 2026-12-03
 

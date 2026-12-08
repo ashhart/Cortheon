@@ -286,7 +286,7 @@ def test_prop_{sha}():
 
 
 def test_auto_forge_unified_pipeline_and_mcp_tool(tmp_path: Path):
-    assert cortheon.__version__ == "2.10.0"
+    assert cortheon.__version__ == "2.11.0"
     assert hasattr(cortheon, "run_auto_forge")
 
     repo = _init_repo(tmp_path, "auto_repo")
@@ -354,7 +354,7 @@ def test_codex_adversarial_regression_suite(tmp_path: Path, monkeypatch):
         text=True,
     )
     assert cli_chk.returncode == 0, cli_chk.stderr
-    assert "2.10.0" in cli_chk.stdout
+    assert "2.11.0" in cli_chk.stdout
 
     # 2. PerfForge rejects negative/zero/NaN BENCH_MS and protocol spoofing
     eq_d, b_out, b_ms = god_mod._parse_compiled_perf_output("EQ_DIGEST:ok\nBENCH_OUT:42\nBENCH_MS:-1", 500.0)

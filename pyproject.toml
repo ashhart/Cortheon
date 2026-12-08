@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cortheon"
-version = "2.10.0"
+version = "2.11.0"
 description = "Execution-verified parallel consensus, self-discovering & Polyglot God-Mode runtime for local models: cortheon auto unified pipeline, Polyglot God-Mode Suite (Python/C++/C/Rust/Go PerfForge, PruneForge, Real-OSS ChronicleForge, Z3 InvariantForge), SkillForge, ReasonForge v5, CodeForge v9, RepoForge v2, Lean 4 verifier, Evolve v2, Live Cockpit, polyglot diff guard, and MCP server."
 readme = "README.md"
 license = {text = "MIT"}

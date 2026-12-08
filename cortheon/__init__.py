@@ -1,6 +1,6 @@
 """Cortheon — Unified Consensus & Verification Runtime for Frozen Local Models."""
 
-__version__ = "2.10.0"
+__version__ = "2.11.0"
 
 from flash_forge.auto_forge import AutoForgeConfig, AutoForgeResult, run_auto_forge
 
