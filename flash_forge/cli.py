@@ -255,6 +255,21 @@ def main(argv: Optional[list[str]] = None) -> None:
     p_guard.add_argument("-q", "--quiet", action="store_true", help="Suppress live per-slot progress lines on stderr")
     p_guard.add_argument("--json", dest="as_json", action="store_true")
 
+    p_web_guard = sub.add_parser(
+        "web-guard",
+        help="Deterministic Three.js / WebGL headless Chromium guard (CPU SwiftShader)",
+    )
+    p_web_guard.add_argument("html_files", nargs="+", help="One or more self-contained HTML scene files to verify")
+    p_web_guard.add_argument("--allow-addons", action="store_true", help="Allow examples/jsm and three/addons imports")
+    p_web_guard.add_argument("--static-only", action="store_true", help="Run Check 1 (static HTML/JS) only")
+    p_web_guard.add_argument("--settle-ms", type=int, default=3500, help="Post-load settle wait in ms (default: 3500)")
+    p_web_guard.add_argument("--width", type=int, default=1024, help="Viewport width (default: 1024)")
+    p_web_guard.add_argument("--height", type=int, default=768, help="Viewport height (default: 768)")
+    p_web_guard.add_argument("--output-dir", default=None, help="Save default/bare/orbited PNGs into this directory")
+    p_web_guard.add_argument("--chromium", default=None, help="Explicit Chromium executable path")
+    p_web_guard.add_argument("--out-json", default=None, help="Write structured JSON report to this path")
+    p_web_guard.add_argument("--json", dest="as_json", action="store_true")
+
     p_hooks = sub.add_parser(
         "install-hooks",
         help="Non-destructively install (or uninstall) a git pre-push hook running `cortheon guard`",
@@ -539,6 +554,30 @@ def main(argv: Optional[list[str]] = None) -> None:
                 sys.exit(1)
 
         asyncio.run(_run_guard())
+        return
+
+    if args.cmd == "web-guard":
+        from .web_guard import evaluate_html_batch, format_web_guard_report
+
+        reports = evaluate_html_batch(
+            args.html_files,
+            core_only=not args.allow_addons,
+            viewport=(args.width, args.height),
+            settle_ms=args.settle_ms,
+            output_dir=args.output_dir,
+            chromium_path=args.chromium,
+            static_only=args.static_only,
+        )
+        payload = reports[0].to_dict() if len(reports) == 1 else [r.to_dict() for r in reports]
+        if args.out_json:
+            Path(args.out_json).write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        if args.as_json:
+            print(json.dumps(payload, indent=2))
+        else:
+            for rep in reports:
+                print(format_web_guard_report(rep))
+        if not all(r.passed for r in reports):
+            sys.exit(1)
         return
 
     if args.cmd == "spec":
